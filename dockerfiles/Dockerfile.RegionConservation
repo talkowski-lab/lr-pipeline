@@ -1,0 +1,11 @@
+# Per-base conservation and deleteriousness scores over genomic intervals: phyloP / phastCons bigWigs (pyBigWig, remote
+# https or local) and CADD whole_genome_SNVs PHRED (pysam tabix). Build from the repository root:
+#   podman build --platform linux/amd64 -f dockerfiles/Dockerfile.RegionConservation -t <registry>/region-conservation:<tag> .
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 python3-pip tabix curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip3 install --no-cache-dir pyBigWig==0.3.22 pysam==0.23.0 numpy==1.26.4
