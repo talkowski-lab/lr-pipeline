@@ -9,8 +9,11 @@ version 1.0
 #    (pyBigWig, read remotely over https so the 5-10 GB tracks are never localised), and CADD whole_genome_SNVs PHRED over
 #    cadd_windows evenly spaced windows of cadd_window_bp per part (pysam tabix, also remote); a part shorter than
 #    cadd_windows * cadd_window_bp is read whole. Every ALT allele at a sampled position contributes.
+#    Each track reports min, mean, sd, max and the exact fraction of scored positions over each of its thresholds; phyloP
+#    also reports the score at each decile, read off a fixed-width histogram accumulated as the track is streamed, so
+#    memory does not scale with the region (hist_bin sets the decile resolution).
 # 3. MergeScores: concatenates the shard tables.
-# Output: one row per region part with n_bases / n_sites scored, mean, sd, max and the fraction over a per-track cutoff.
+# Output: one row per region part with n_bases / n_sites saying how much of it carried a score.
 
 import "../utils/Structs.wdl"
 
@@ -20,18 +23,19 @@ workflow RegionConservation {
         String prefix
 
         String parts = "left_SD,inner,right_SD"
-        Int shard_size = 10
+        Int shard_size = 20
         Int cadd_windows = 10
         Int cadd_window_bp = 1000
-        Float phylop_thresh = 2.0
-        Float phastcons_thresh = 0.8
-        Float cadd_thresh = 20.0
+        String phylop_thresholds = "0,2"
+        String phastcons_thresholds = "0.8"
+        String cadd_thresholds = "5,10,20,30"
+        Float hist_bin = 0.01
 
         String phylop_bw = "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/phyloP100way/hg38.phyloP100way.bw"
         String phastcons_bw = "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/phastCons100way/hg38.phastCons100way.bw"
         String cadd_tsv = "https://kircherlab.bihealth.org/download/CADD/v1.7/GRCh38/whole_genome_SNVs.tsv.gz"
 
-        Int threads = 8
+        Int threads = 4
 
         String utils_docker
         String conservation_docker
@@ -48,11 +52,15 @@ workflow RegionConservation {
         shard_size: "Regions per scoring job"
         cadd_windows: "Evenly spaced windows sampled per region part for CADD"
         cadd_window_bp: "Width of each sampled CADD window"
+        phylop_thresholds: "Comma-separated phyloP cutoffs for the fraction-above columns"
+        phastcons_thresholds: "Comma-separated phastCons cutoffs for the fraction-above columns"
+        cadd_thresholds: "Comma-separated CADD PHRED cutoffs for the fraction-above columns"
+        hist_bin: "Histogram bin width behind the phyloP deciles"
         phylop_bw: "phyloP bigWig URL, read remotely (not localised)"
         phastcons_bw: "phastCons bigWig URL, read remotely (not localised)"
         cadd_tsv: "CADD whole_genome_SNVs tabix URL, read remotely (not localised)"
         threads: "Region parts scored in parallel within a job"
-        utils_docker: "Image with python3 (e.g. gd-breakpoint-profiles)"
+        utils_docker: "Image with python3 and tabix (e.g. gd-breakpoint-profiles)"
         conservation_docker: "Image built from dockerfiles/Dockerfile.RegionConservation"
     }
 
@@ -72,9 +80,10 @@ workflow RegionConservation {
                 parts = parts,
                 cadd_windows = cadd_windows,
                 cadd_window_bp = cadd_window_bp,
-                phylop_thresh = phylop_thresh,
-                phastcons_thresh = phastcons_thresh,
-                cadd_thresh = cadd_thresh,
+                phylop_thresholds = phylop_thresholds,
+                phastcons_thresholds = phastcons_thresholds,
+                cadd_thresholds = cadd_thresholds,
+                hist_bin = hist_bin,
                 phylop_bw = phylop_bw,
                 phastcons_bw = phastcons_bw,
                 cadd_tsv = cadd_tsv,
@@ -155,9 +164,10 @@ task ScoreShard {
         String parts
         Int cadd_windows
         Int cadd_window_bp
-        Float phylop_thresh
-        Float phastcons_thresh
-        Float cadd_thresh
+        String phylop_thresholds
+        String phastcons_thresholds
+        String cadd_thresholds
+        Float hist_bin
         String phylop_bw
         String phastcons_bw
         String cadd_tsv
@@ -180,12 +190,61 @@ import pyBigWig
 import pysam
 
 PARTS = ["left_SD", "inner", "right_SD"]
+DECILES = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 CHUNK = 1000000
+HIST_BIN = ~{hist_bin}
 _local = threading.local()
 parts = "~{parts}".split(",")
+PP_T = [float(x) for x in "~{phylop_thresholds}".split(",")]
+PC_T = [float(x) for x in "~{phastcons_thresholds}".split(",")]
+CD_T = [float(x) for x in "~{cadd_thresholds}".split(",")]
 
 
-def bw_summary(url, chrom, start, end, thresh, key):
+class Acc:
+    def __init__(self, lo, hi, bin_width, thresholds):
+        self.edges = np.arange(lo, hi + bin_width, bin_width, dtype=np.float64)
+        self.hist = np.zeros(self.edges.size - 1, dtype=np.int64)
+        self.thresholds = list(thresholds)
+        self.above = [0] * len(self.thresholds)
+        self.n, self.s, self.ss = 0, 0.0, 0.0
+        self.mn, self.mx = None, None
+
+    def add(self, v):
+        if v.size == 0:
+            return
+        v = v.astype(np.float64)
+        self.n += int(v.size)
+        self.s += float(v.sum())
+        self.ss += float((v ** 2).sum())
+        lo, hi = float(v.min()), float(v.max())
+        self.mn = lo if self.mn is None else min(self.mn, lo)
+        self.mx = hi if self.mx is None else max(self.mx, hi)
+        for i, t in enumerate(self.thresholds):
+            self.above[i] += int((v > t).sum())
+        self.hist += np.histogram(np.clip(v, self.edges[0], self.edges[-1] - 1e-12), bins=self.edges)[0]
+
+    def quantiles(self, qs):
+        if self.n == 0:
+            return [None] * len(qs)
+        cum = np.cumsum(self.hist)
+        out = []
+        for q in qs:
+            target = q * self.n
+            i = min(int(np.searchsorted(cum, target, side="left")), self.hist.size - 1)
+            before = cum[i - 1] if i > 0 else 0
+            frac = (target - before) / self.hist[i] if self.hist[i] > 0 else 0.0
+            out.append(float(self.edges[i] + frac * (self.edges[i + 1] - self.edges[i])))
+        return out
+
+    def stats(self):
+        if self.n == 0:
+            return dict(n=0, mean=None, sd=None, min=None, max=None, frac=[None] * len(self.thresholds))
+        mean = self.s / self.n
+        return dict(n=self.n, mean=mean, sd=max(0.0, self.ss / self.n - mean * mean) ** 0.5,
+                    min=self.mn, max=self.mx, frac=[a / self.n for a in self.above])
+
+
+def bw_acc(url, chrom, start, end, key, acc):
     handles = getattr(_local, "bw", None)
     if handles is None:
         handles = _local.bw = {}
@@ -193,33 +252,20 @@ def bw_summary(url, chrom, start, end, thresh, key):
         handles[key] = pyBigWig.open(url)
     bw = handles[key]
     if chrom not in bw.chroms():
-        return dict(n=0, mean=None, sd=None, max=None, frac=None)
+        return
     end = min(end, bw.chroms()[chrom])
-    n, s, ss, above = 0, 0.0, 0.0, 0
-    mx = None
     for a in range(start, end, CHUNK):
         v = bw.values(chrom, a, min(a + CHUNK, end), numpy=True)
-        v = v[~np.isnan(v)]
-        if v.size == 0:
-            continue
-        n += int(v.size)
-        s += float(v.sum())
-        ss += float((v.astype(np.float64) ** 2).sum())
-        mx = float(v.max()) if mx is None else max(mx, float(v.max()))
-        above += int((v >= thresh).sum())
-    if n == 0:
-        return dict(n=0, mean=None, sd=None, max=None, frac=None)
-    mean = s / n
-    return dict(n=n, mean=mean, sd=max(0.0, ss / n - mean * mean) ** 0.5, max=mx, frac=above / n)
+        acc.add(v[~np.isnan(v)])
 
 
-def cadd_summary(url, chrom, start, end):
+def cadd_acc(url, chrom, start, end, acc):
     tb = getattr(_local, "cadd", None)
     if tb is None:
         tb = _local.cadd = pysam.TabixFile(url)
     contig = chrom[3:] if chrom.startswith("chr") and chrom[3:] in tb.contigs else chrom
     if contig not in tb.contigs:
-        return dict(n=0, bp=0, mean=None, sd=None, max=None, frac=None)
+        return 0
     size = end - start
     if size <= ~{cadd_windows} * ~{cadd_window_bp}:
         wins = [(start, end)]
@@ -236,12 +282,8 @@ def cadd_summary(url, chrom, start, end):
                 vals.append(float(line.rsplit("\t", 1)[1]))
         except ValueError:
             continue
-    bp = sum(b - a for a, b in wins)
-    if not vals:
-        return dict(n=0, bp=bp, mean=None, sd=None, max=None, frac=None)
-    v = np.asarray(vals, dtype=np.float64)
-    return dict(n=int(v.size), bp=bp, mean=float(v.mean()), sd=float(v.std()), max=float(v.max()),
-                frac=float((v >= ~{cadd_thresh}).mean()))
+    acc.add(np.asarray(vals, dtype=np.float64))
+    return sum(b - a for a, b in wins)
 
 
 def fmt(x, nd=4):
@@ -275,33 +317,41 @@ for r in rows:
 
 def run(job):
     r, part, s, e = job
-    if e <= s:
-        return (r, part, s, e, None, None, None)
-    pp = bw_summary("~{phylop_bw}", r["chrom"], s, e, ~{phylop_thresh}, "phylop")
-    pc = bw_summary("~{phastcons_bw}", r["chrom"], s, e, ~{phastcons_thresh}, "phastcons")
-    cd = cadd_summary("~{cadd_tsv}", r["chrom"], s, e)
-    return (r, part, s, e, pp, pc, cd)
+    pp = Acc(-20.0, 10.0, HIST_BIN, PP_T)
+    pc = Acc(0.0, 1.0, min(HIST_BIN, 0.01), PC_T)
+    cd = Acc(0.0, 100.0, HIST_BIN, CD_T)
+    bp = 0
+    if e > s:
+        bw_acc("~{phylop_bw}", r["chrom"], s, e, "phylop", pp)
+        bw_acc("~{phastcons_bw}", r["chrom"], s, e, "phastcons", pc)
+        bp = cadd_acc("~{cadd_tsv}", r["chrom"], s, e, cd)
+    return (r, part, s, e, pp, pc, cd, bp)
 
 
 with ThreadPoolExecutor(max_workers=~{threads}) as ex:
     out = list(ex.map(run, jobs))
 
-head = ["set", "region_id", "name", "chrom", "part", "start", "end", "size_kb",
-        "phyloP_n_bases", "phyloP_mean", "phyloP_sd", "phyloP_max", "phyloP_frac_ge_thresh",
-        "phastCons_n_bases", "phastCons_mean", "phastCons_sd", "phastCons_max", "phastCons_frac_ge_thresh",
-        "CADD_n_sites", "CADD_sampled_bp", "CADD_PHRED_mean", "CADD_PHRED_sd", "CADD_PHRED_max",
-        "CADD_frac_ge_thresh"]
-blank = dict(n=0, mean=None, sd=None, max=None, frac=None, bp=0)
+head = (["set", "region_id", "name", "chrom", "part", "start", "end", "size_kb",
+         "phyloP_n_bases", "phyloP_min", "phyloP_mean", "phyloP_sd", "phyloP_max"]
+        + [f"phyloP_d{int(q * 100)}" for q in DECILES]
+        + [f"phyloP_frac_gt{t:g}" for t in PP_T]
+        + ["phastCons_n_bases", "phastCons_min", "phastCons_mean", "phastCons_sd", "phastCons_max"]
+        + [f"phastCons_frac_gt{t:g}" for t in PC_T]
+        + ["CADD_n_sites", "CADD_sampled_bp", "CADD_PHRED_min", "CADD_PHRED_mean", "CADD_PHRED_sd", "CADD_PHRED_max"]
+        + [f"CADD_frac_gt{t:g}" for t in CD_T])
 with open("~{prefix}.conservation.tsv", "w") as o:
     o.write("\t".join(head) + "\n")
-    for r, part, s, e, pp, pc, cd in sorted(out, key=lambda x: (x[0]["region_id"], PARTS.index(x[1]))):
-        pp, pc, cd = pp or blank, pc or blank, cd or blank
-        o.write("\t".join([r["set"], r["region_id"], r["name"], r["chrom"], part, str(s), str(e),
-                           fmt((e - s) / 1000.0, 3),
-                           str(pp["n"]), fmt(pp["mean"]), fmt(pp["sd"]), fmt(pp["max"]), fmt(pp["frac"]),
-                           str(pc["n"]), fmt(pc["mean"]), fmt(pc["sd"]), fmt(pc["max"]), fmt(pc["frac"]),
-                           str(cd["n"]), str(cd["bp"]), fmt(cd["mean"]), fmt(cd["sd"]), fmt(cd["max"]),
-                           fmt(cd["frac"])]) + "\n")
+    for r, part, s, e, pp, pc, cd, bp in sorted(out, key=lambda x: (x[0]["region_id"], PARTS.index(x[1]))):
+        sp, sc, sd_ = pp.stats(), pc.stats(), cd.stats()
+        o.write("\t".join(
+            [r["set"], r["region_id"], r["name"], r["chrom"], part, str(s), str(e), fmt((e - s) / 1000.0, 3),
+             str(sp["n"]), fmt(sp["min"]), fmt(sp["mean"]), fmt(sp["sd"]), fmt(sp["max"])]
+            + [fmt(q) for q in pp.quantiles(DECILES)]
+            + [fmt(x) for x in sp["frac"]]
+            + [str(sc["n"]), fmt(sc["min"]), fmt(sc["mean"]), fmt(sc["sd"]), fmt(sc["max"])]
+            + [fmt(x) for x in sc["frac"]]
+            + [str(sd_["n"]), str(bp), fmt(sd_["min"]), fmt(sd_["mean"]), fmt(sd_["sd"]), fmt(sd_["max"])]
+            + [fmt(x) for x in sd_["frac"]]) + "\n")
 print(f"{len(rows)} regions, {len(out)} region parts scored")
 EOF
     >>>
