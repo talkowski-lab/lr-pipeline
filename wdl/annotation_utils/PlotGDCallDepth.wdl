@@ -117,14 +117,23 @@ task ApplyCarrierLabelsToVcf {
         p.add_argument("--summary", required=True)
         a = p.parse_args()
 
-        # carriers whose final status is non_NAHR, keyed on (chrom, start, end, svtype) of the SD-pair region (= POS - 1, END, SVTYPE)
+        # carriers whose final status is non_NAHR, keyed on (chrom, start, end, svtype) of the region
+        # (= POS - 1, END, SVTYPE).
+        # Each carrier also carries which review rejected it: manual, auto, or both.
         reset = {}
         with gzip.open(a.labels, "rt") as f:
             cols = f.readline().rstrip("\n").split("\t")
             for line in f:
                 r = dict(zip(cols, line.rstrip("\n").split("\t")))
-                if r["final"] == "non_NAHR":
-                    reset.setdefault((r["chrom"], int(r["start"]), int(r["end"]), r["svtype"]), set()).add(r["sample"])
+                if r["final"] != "non_NAHR":
+                    continue
+                by_manual = r.get("manual", "") == "non_NAHR"
+                by_auto = r.get("auto_nahr", "").upper() == "FALSE"
+                source = "manual" if by_manual else ("auto" if by_auto else "unknown")
+                if by_manual and by_auto:
+                    source = "both"
+                key = (r["chrom"], int(r["start"]), int(r["end"]), r["svtype"])
+                reset.setdefault(key, {})[r["sample"]] = source
         blacklist = set()
         if a.manual:
             with (gzip.open(a.manual, "rt") if a.manual.endswith(".gz") else open(a.manual)) as f:
@@ -138,21 +147,31 @@ task ApplyCarrierLabelsToVcf {
         hdr = vin.header
         hdr.add_line('##FORMAT=<ID=NON_NAHR,Number=1,Type=Integer,Description="1: carrier relabelled as not NAHR between the '
                      'flanking SD pair (CNV beyond the SDs, by depth review); GT set to 0/0">')
+        hdr.add_line('##FORMAT=<ID=NAHR_REVIEW,Number=1,Type=String,Description="Which depth review rejected this carrier: '
+                     'manual (manual review only), auto (automated outside-SD breakpoint check only), both, or unknown">')
+        hdr.add_line('##FORMAT=<ID=OGT,Number=1,Type=String,Description="Genotype called before the depth review '
+                     'reset it to 0/0">')
         hdr.add_line('##FILTER=<ID=BLACKLIST,Description="SD-pair region blacklisted after depth review">')
+        vcf_samples = set(vin.header.samples)
         vout = pysam.VariantFile(a.out, "w", header=hdr)
         with open(a.summary, "w") as s:
-            s.write("id\tregion\tsvtype\tn_reset\tn_reset_missing\tblacklist\n")
+            s.write("id\tregion\tsvtype\tn_reset\tn_manual\tn_auto\tn_both\tn_reset_missing\tblacklist\n")
             for rec in vin:
                 svtype = rec.info.get("SVTYPE")
                 region = f"{rec.chrom}:{rec.pos - 1}-{rec.stop}"
-                samples = reset.get((rec.chrom, rec.pos - 1, rec.stop, svtype), set())
+                samples = reset.get((rec.chrom, rec.pos - 1, rec.stop, svtype), {})
                 n, miss = 0, 0
-                for sm in samples:
-                    if sm not in rec.samples:
+                by_source = {"manual": 0, "auto": 0, "both": 0, "unknown": 0}
+                for sm, source in samples.items():
+                    if sm not in vcf_samples:
                         miss += 1
                         continue
+                    gt = rec.samples[sm]["GT"]
+                    rec.samples[sm]["OGT"] = "/".join("." if x is None else str(x) for x in gt)
                     rec.samples[sm]["GT"] = (0, 0)
                     rec.samples[sm]["NON_NAHR"] = 1
+                    rec.samples[sm]["NAHR_REVIEW"] = source
+                    by_source[source] += 1
                     n += 1
                 bl = region in blacklist
                 if bl:
@@ -160,7 +179,8 @@ task ApplyCarrierLabelsToVcf {
                         rec.filter.clear()
                     rec.filter.add("BLACKLIST")
                 if samples or bl:
-                    s.write(f"{rec.id}\t{region}\t{svtype}\t{n}\t{miss}\t{bl}\n")
+                    s.write(f"{rec.id}\t{region}\t{svtype}\t{n}\t{by_source['manual']}\t{by_source['auto']}\t"
+                            f"{by_source['both']}\t{miss}\t{bl}\n")
                 vout.write(rec)
         vout.close()
         PYSCRIPT
