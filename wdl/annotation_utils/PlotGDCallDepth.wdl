@@ -63,7 +63,7 @@ workflow PlotGDCallDepth {
                     vcf_idx = select_first([gd_vcf_idxs])[i],
                     carrier_labels = PlotRegionDepth.carrier_labels,
                     manual_labels = manual_labels,
-                    keep_samples = keep_samples,
+                    keep_samples = select_first([keep_samples]),
                     sample_pop_assignments = sample_pop_assignments,
                     ped_file = ped_file,
                     par_bed = par_bed,
@@ -80,8 +80,10 @@ workflow PlotGDCallDepth {
         File region_counts = PlotRegionDepth.region_counts
         File? carrier_flags = PlotRegionDepth.carrier_flags
         File carrier_labels = PlotRegionDepth.carrier_labels
-        Array[File]? relabeled_vcfs = ApplyCarrierLabelsToVcf.relabeled_vcf
-        Array[File]? relabeled_vcf_idxs = ApplyCarrierLabelsToVcf.relabeled_vcf_idx
+        Array[File]? relabeled_full_vcfs = ApplyCarrierLabelsToVcf.relabeled_full_vcf
+        Array[File]? relabeled_full_vcf_idxs = ApplyCarrierLabelsToVcf.relabeled_full_vcf_idx
+        Array[File]? relabeled_releasable_vcfs = ApplyCarrierLabelsToVcf.relabeled_releasable_vcf
+        Array[File]? relabeled_releasable_vcf_idxs = ApplyCarrierLabelsToVcf.relabeled_releasable_vcf_idx
         Array[File]? relabel_summaries = ApplyCarrierLabelsToVcf.relabel_summary
     }
 }
@@ -92,7 +94,7 @@ task ApplyCarrierLabelsToVcf {
         File vcf_idx
         File carrier_labels
         File? manual_labels
-        File? keep_samples
+        File keep_samples
         File? sample_pop_assignments
         File? ped_file
         File? par_bed
@@ -187,16 +189,8 @@ task ApplyCarrierLabelsToVcf {
         vout.close()
         PYSCRIPT
 
-        relabel_in=~{vcf}
-        if ~{if defined(keep_samples) then "true" else "false"}; then
-            bcftools view -S ~{default="/dev/null" keep_samples} --force-samples \
-                -Oz -o subset.vcf.gz ~{vcf}
-            tabix -p vcf subset.vcf.gz
-            relabel_in=subset.vcf.gz
-        fi
-
         python3 relabel.py \
-            --vcf "$relabel_in" \
+            --vcf ~{vcf} \
             --labels ~{carrier_labels} \
             ~{"--manual " + manual_labels} \
             --out relabeled.vcf.gz \
@@ -207,20 +201,33 @@ task ApplyCarrierLabelsToVcf {
             ~{"-f " + ped_file} \
             ~{"--par " + par_bed} \
             ~{"--allosomes-list " + allosomes_list} \
-            | bgzip -c > ~{prefix}.vcf.gz
-        tabix -p vcf ~{prefix}.vcf.gz
+            | bgzip -c > ~{prefix}.full.vcf.gz
+        tabix -p vcf ~{prefix}.full.vcf.gz
+
+        bcftools view -S ~{keep_samples} --force-samples \
+            -Oz -o releasable.vcf.gz relabeled.vcf.gz
+
+        python3 /opt/sv-pipeline/05_annotation/scripts/compute_AFs.py releasable.vcf.gz stdout \
+            ~{"-p " + sample_pop_assignments} \
+            ~{"-f " + ped_file} \
+            ~{"--par " + par_bed} \
+            ~{"--allosomes-list " + allosomes_list} \
+            | bgzip -c > ~{prefix}.releasable.vcf.gz
+        tabix -p vcf ~{prefix}.releasable.vcf.gz
     >>>
 
     output {
-        File relabeled_vcf = "~{prefix}.vcf.gz"
-        File relabeled_vcf_idx = "~{prefix}.vcf.gz.tbi"
+        File relabeled_full_vcf = "~{prefix}.full.vcf.gz"
+        File relabeled_full_vcf_idx = "~{prefix}.full.vcf.gz.tbi"
+        File relabeled_releasable_vcf = "~{prefix}.releasable.vcf.gz"
+        File relabeled_releasable_vcf_idx = "~{prefix}.releasable.vcf.gz.tbi"
         File relabel_summary = "~{prefix}.relabel_summary.tsv"
     }
 
     RuntimeAttr default_attr = object {
         cpu_cores: 1,
         mem_gb: 8,
-        disk_gb: 3 * ceil(size(vcf, "GB")) + 10,
+        disk_gb: 6 * ceil(size(vcf, "GB")) + 20,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
