@@ -350,8 +350,9 @@ task PlotRegionDepth {
         # --nahr-check: carriers whose median CN in the non-SD bins just outside the flanking SDs has not returned to normal are
         # drawn in green as 'CNV, not NAHR' (and listed with --flags). --manual: carriers labelled non_NAHR by hand are drawn in orange
         # (taking precedence over green); regions labelled false get a note in the header; regions labelled blacklist are not plotted.
-        # A manual label's sample may be an ID, * (all carriers of that region / svtype) or top<N>_<left|right|any>: the N carriers
-        # whose CN just outside the left (right, either) flanking SD is shifted most in their CNV's direction (needs --nahr-check).
+        # A manual label's sample may be an ID, * (all carriers of that region / svtype), top<N>_<left|right|any> (the N carriers
+        # whose depth runs furthest past that flanking SD) or inner<N>_<left|right|any> (the N carriers whose breakpoint on that side
+        # sits furthest inside the region; needs --inner-check). Both need --nahr-check.
         # Region-wide (*) rows are applied before rows naming samples, so the specific label wins.
         # --carrier-labels: per-carrier table of the automatic and manual calls and the final NAHR / non_NAHR status.
         # --inner-check: the second arm of the automatic check. Within the event bins, a deviating stretch that starts
@@ -469,7 +470,8 @@ task PlotRegionDepth {
         tr[, cn := as.integer(sub("^CN", "", class))]
         tr[, group := fifelse(svtype == "DEL", fifelse(cn == 0, "hom DEL", "het DEL"), fifelse(cn >= 4, "hom DUP", "het DUP"))]
 
-        tr[, `:=`(manual = NA_character_, score_left = -Inf, score_right = -Inf)]
+        tr[, `:=`(manual = NA_character_, score_left = -Inf, score_right = -Inf,
+                  score_inner_left = -Inf, score_inner_right = -Inf)]
 
         # NAHR check: median CN of the --outside-bins non-SD bins just outside each flanking SD; a carrier whose CN there is shifted by
         # more than --max-dev in its CNV's direction (DUP up, DEL down) on either side is a CNV carrier but not NAHR between the SD pair
@@ -513,6 +515,9 @@ task PlotRegionDepth {
                     lin <- firstd > opt$`inner-margin` + 1
                     rin <- lastd < nb - opt$`inner-margin`
                     inside <- rowSums(D) >= opt$`inner-min-bins` & (lin | rin)
+                    # rank scores for inner<N>_<side> labels: how many event bins the breakpoint sits inside the region
+                    tr[idx, `:=`(score_inner_left = fifelse(inside & lin, as.numeric(firstd - 1), -Inf),
+                                 score_inner_right = fifelse(inside & rin, as.numeric(nb - lastd), -Inf))]
                     tr[idx, `:=`(n_event_bins = nb, inner_first_bin = firstd, inner_last_bin = lastd,
                                  inner_bp = fifelse(!inside, "none", fifelse(lin & rin, "both",
                                                                            fifelse(lin, "left", "right"))),
@@ -535,12 +540,16 @@ task PlotRegionDepth {
                 mk <- manual[k]
                 if (mk$label == "blacklist") next
                 hit <- tr$region == mk$region & (mk$svtype == "*" | tr$svtype == mk$svtype)
-                m <- regmatches(mk$sample, regexec("^top([0-9]+)_(left|right|any)$", mk$sample))[[1]]
-                if (length(m) == 3) {
-                    if (!opt$`nahr-check`) stop("manual top<N>_<side> labels need --nahr-check")
-                    sc <- switch(m[3], left = tr$score_left, right = tr$score_right, any = pmax(tr$score_left, tr$score_right))
+                m <- regmatches(mk$sample, regexec("^(top|inner)([0-9]+)_(left|right|any)$", mk$sample))[[1]]
+                if (length(m) == 4) {
+                    if (!opt$`nahr-check`) stop("manual top<N>_<side> and inner<N>_<side> labels need --nahr-check")
+                    if (m[2] == "inner" && !opt$`inner-check`) stop("manual inner<N>_<side> labels need --inner-check")
+                    scl <- if (m[2] == "inner") tr$score_inner_left else tr$score_left
+                    scr <- if (m[2] == "inner") tr$score_inner_right else tr$score_right
+                    sc <- switch(m[4], left = scl, right = scr, any = pmax(scl, scr))
                     idx <- which(hit)
-                    idx <- head(idx[order(-sc[idx])], as.integer(m[2]))
+                    idx <- head(idx[order(-sc[idx])], as.integer(m[3]))
+                    idx <- idx[is.finite(sc[idx])]
                     hit <- seq_len(nrow(tr)) %in% idx
                 } else {
                     hit <- hit & (mk$sample == "*" | tr$sample == mk$sample)
