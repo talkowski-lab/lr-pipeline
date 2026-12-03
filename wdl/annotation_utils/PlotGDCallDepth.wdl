@@ -1,6 +1,7 @@
 version 1.0
 
 import "../utils/Structs.wdl"
+import "../utils/Helpers.wdl"
 import "SummarizeGDCallDepth.wdl"
 
 workflow PlotGDCallDepth {
@@ -34,6 +35,7 @@ workflow PlotGDCallDepth {
 
         RuntimeAttr? runtime_attr_plot_region_depth
         RuntimeAttr? runtime_attr_apply_carrier_labels
+        RuntimeAttr? runtime_attr_concat_vcfs
     }
 
     call SummarizeGDCallDepth.PlotRegionDepth {
@@ -75,6 +77,30 @@ workflow PlotGDCallDepth {
                     runtime_attr_override = runtime_attr_apply_carrier_labels
             }
         }
+
+        call Helpers.ConcatVcfs as ConcatFullVcfs {
+            input:
+                vcfs = ApplyCarrierLabelsToVcf.relabeled_full_vcf,
+                vcf_idxs = ApplyCarrierLabelsToVcf.relabeled_full_vcf_idx,
+                allow_overlaps = false,
+                naive = false,
+                prefix = "~{prefix}.relabeled.full",
+                docker = select_first([sv_pipeline_docker]),
+                runtime_attr_override = runtime_attr_concat_vcfs
+        }
+
+        if (defined(keep_samples)) {
+            call Helpers.ConcatVcfs as ConcatReleasableVcfs {
+                input:
+                    vcfs = select_all(ApplyCarrierLabelsToVcf.relabeled_releasable_vcf),
+                    vcf_idxs = select_all(ApplyCarrierLabelsToVcf.relabeled_releasable_vcf_idx),
+                    allow_overlaps = false,
+                    naive = false,
+                    prefix = "~{prefix}.relabeled.releasable",
+                    docker = select_first([sv_pipeline_docker]),
+                    runtime_attr_override = runtime_attr_concat_vcfs
+            }
+        }
     }
 
     output {
@@ -87,6 +113,10 @@ workflow PlotGDCallDepth {
         Array[File?]? relabeled_releasable_vcfs = ApplyCarrierLabelsToVcf.relabeled_releasable_vcf
         Array[File?]? relabeled_releasable_vcf_idxs = ApplyCarrierLabelsToVcf.relabeled_releasable_vcf_idx
         Array[File]? relabel_summaries = ApplyCarrierLabelsToVcf.relabel_summary
+        File? relabeled_full_vcf = ConcatFullVcfs.concat_vcf
+        File? relabeled_full_vcf_idx = ConcatFullVcfs.concat_vcf_idx
+        File? relabeled_releasable_vcf = ConcatReleasableVcfs.concat_vcf
+        File? relabeled_releasable_vcf_idx = ConcatReleasableVcfs.concat_vcf_idx
     }
 }
 
