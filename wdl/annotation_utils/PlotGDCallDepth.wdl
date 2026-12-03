@@ -63,6 +63,7 @@ workflow PlotGDCallDepth {
                     vcf_idx = select_first([gd_vcf_idxs])[i],
                     carrier_labels = PlotRegionDepth.carrier_labels,
                     manual_labels = manual_labels,
+                    keep_samples = keep_samples,
                     sample_pop_assignments = sample_pop_assignments,
                     ped_file = ped_file,
                     par_bed = par_bed,
@@ -91,6 +92,7 @@ task ApplyCarrierLabelsToVcf {
         File vcf_idx
         File carrier_labels
         File? manual_labels
+        File? keep_samples
         File? sample_pop_assignments
         File? ped_file
         File? par_bed
@@ -185,8 +187,16 @@ task ApplyCarrierLabelsToVcf {
         vout.close()
         PYSCRIPT
 
+        relabel_in=~{vcf}
+        if ~{if defined(keep_samples) then "true" else "false"}; then
+            bcftools view -S ~{default="/dev/null" keep_samples} --force-samples \
+                -Oz -o subset.vcf.gz ~{vcf}
+            tabix -p vcf subset.vcf.gz
+            relabel_in=subset.vcf.gz
+        fi
+
         python3 relabel.py \
-            --vcf ~{vcf} \
+            --vcf "$relabel_in" \
             --labels ~{carrier_labels} \
             ~{"--manual " + manual_labels} \
             --out relabeled.vcf.gz \
