@@ -15,6 +15,7 @@ workflow PlotGDCallDepth {
         Boolean nahr_check = true
         Int outside_bins = 5
         Float max_dev = 0.5
+        Boolean inner_check = false
         File? manual_labels
         File? keep_samples
         Int raster_px = 2000
@@ -49,6 +50,7 @@ workflow PlotGDCallDepth {
             nahr_check = nahr_check,
             outside_bins = outside_bins,
             max_dev = max_dev,
+            inner_check = inner_check,
             raster_px = raster_px,
             prefix = prefix,
             docker = plot_docker,

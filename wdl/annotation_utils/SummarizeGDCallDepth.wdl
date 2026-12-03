@@ -26,6 +26,7 @@ workflow SummarizeGDCallDepth {
         Boolean nahr_check = false
         Int outside_bins = 5
         Float max_dev = 0.5
+        Boolean inner_check = false
         Int raster_px = 2000
 
         String sv_pipeline_docker
@@ -81,6 +82,7 @@ workflow SummarizeGDCallDepth {
                 nahr_check = nahr_check,
                 outside_bins = outside_bins,
                 max_dev = max_dev,
+                inner_check = inner_check,
                 raster_px = raster_px,
                 prefix = prefix,
                 docker = select_first([plot_docker]),
@@ -324,6 +326,7 @@ task PlotRegionDepth {
         Boolean nahr_check
         Int outside_bins
         Float max_dev
+        Boolean inner_check
         Int raster_px
         String prefix
         String docker
@@ -351,6 +354,9 @@ task PlotRegionDepth {
         # whose CN just outside the left (right, either) flanking SD is shifted most in their CNV's direction (needs --nahr-check).
         # Region-wide (*) rows are applied before rows naming samples, so the specific label wins.
         # --carrier-labels: per-carrier table of the automatic and manual calls and the final NAHR / non_NAHR status.
+        # --inner-check: the second arm of the automatic check. Within the event bins, a deviating stretch that starts
+        # (ends) more than --inner-margin bins inside the event means the left (right) breakpoint sits inside the region,
+        # so the CNV does not span the SD pair and is not NAHR between it. Same rule as flag_inner_breakpoint_carriers.py.
         # --genes / --gene-info: gene track between the SD tracks and the depth panel (names grey; green LOEUF_v4 < 0.6; blue
         # pTriplo >= 0.94; red pHaplo >= 0.86). --review: category added to each page title.
         # Multi-page PDF, Arial (Quartz on macOS; cairo_pdf elsewhere, where fontconfig maps Arial to Liberation Sans).
@@ -385,6 +391,15 @@ task PlotRegionDepth {
                             help = "non-SD bins next to each flanking SD (outer side) used by --nahr-check [%default]"),
                 make_option("--max-dev", type = "double", default = 0.5,
                             help = "--nahr-check: carrier flagged if the median CN of those bins is shifted by more than this in the CNV's direction [%default]"),
+                make_option("--inner-check", action = "store_true", default = FALSE,
+                            help = paste("also flag carriers whose CNV does not span the region (a breakpoint inside it)",
+                                         "as 'CNV carrier, not NAHR'; needs --nahr-check")),
+                make_option("--inner-dev", type = "double", default = 0.4,
+                            help = "--inner-check: deviation from CN 2 that counts as a call in an event bin [%default]"),
+                make_option("--inner-margin", type = "integer", default = 2,
+                            help = "--inner-check: event bins of slack at each edge before a breakpoint counts as inside [%default]"),
+                make_option("--inner-min-bins", type = "integer", default = 3,
+                            help = "--inner-check: skip carriers with fewer deviating event bins [%default]"),
                 make_option("--flags", type = "character", default = NULL, help = "optional TSV of the per-carrier --nahr-check results"),
                 make_option("--keep-samples", type = "character", default = NULL,
                             help = "optional file of sample IDs (one per line): only these samples are plotted and counted"),
@@ -413,8 +428,9 @@ task PlotRegionDepth {
 
         win <- fread(opt$windows)
         win[, mid := (bin_start + bin_end) / 2]
+        win[, part := region]
         win[, region := paste0(chrom, ":", start, "-", end)]
-        bins <- unique(win[, .(region, bin, mid, bin_start, bin_end)])
+        bins <- unique(win[, .(region, part, bin, mid, bin_start, bin_end)])
         regions <- unique(win[, .(region, chrom, start, end)])
         regions <- regions[order(factor(chrom, levels = paste0("chr", c(1:22, "X", "Y"))), start)]
         if (!is.null(opt$regions)) regions <- regions[region %in% readLines(opt$regions)]
@@ -485,10 +501,30 @@ task PlotRegionDepth {
                 tr[idx, `:=`(outside_left_cn = round(med(lb), 2), outside_right_cn = round(med(rb), 2), n_left_bins = length(lb),
                              n_right_bins = length(rb),
                              nahr = fifelse(is.na(devL) & is.na(devR), NA, !(fcoalesce(devL, 0) > opt$`max-dev` | fcoalesce(devR, 0) > opt$`max-dev`)))]
+                eb <- b[part == "event"]$bin
+                if (opt$`inner-check` && length(eb) > 2 * opt$`inner-margin` + 1) {
+                    # direction from svtype, not sign(cn - 2): a male chrX DUP is called at CN 2
+                    ds <- fifelse(tr$svtype[idx] == "DEL", -1, 1)
+                    D <- (X[, paste0("b", eb), drop = FALSE] - 2) * ds > opt$`inner-dev`
+                    D[is.na(D)] <- FALSE
+                    nb <- ncol(D)
+                    firstd <- max.col(D, ties.method = "first")
+                    lastd <- nb + 1 - max.col(D[, nb:1, drop = FALSE], ties.method = "first")
+                    lin <- firstd > opt$`inner-margin` + 1
+                    rin <- lastd < nb - opt$`inner-margin`
+                    inside <- rowSums(D) >= opt$`inner-min-bins` & (lin | rin)
+                    tr[idx, `:=`(n_event_bins = nb, inner_first_bin = firstd, inner_last_bin = lastd,
+                                 inner_bp = fifelse(!inside, "none", fifelse(lin & rin, "both",
+                                                                           fifelse(lin, "left", "right"))),
+                                 nahr = fifelse(is.na(nahr), !inside, nahr & !inside))]
+                }
             }
             if (!is.null(opt$flags)) {
+                for (k in c("n_event_bins", "inner_first_bin", "inner_last_bin")) if (!k %in% names(tr)) tr[, (k) := NA_integer_]
+                if (!"inner_bp" %in% names(tr)) tr[, inner_bp := NA_character_]
                 fwrite(tr[region %in% regions$region, .(region, svtype, call_id, batch, sample, cn, outside_left_cn, outside_right_cn,
-                                                         n_left_bins, n_right_bins, nahr)], opt$flags, sep = "\t")
+                                                         n_left_bins, n_right_bins, n_event_bins, inner_first_bin,
+                                                         inner_last_bin, inner_bp, nahr)], opt$flags, sep = "\t")
             }
         }
         # manual labels: rows with sample * first, then rows naming samples (ID or top<N>_<left|right|any>); within each, file order
@@ -723,6 +759,7 @@ task PlotRegionDepth {
             ~{"--manual " + manual_labels} \
             ~{"--keep-samples " + keep_samples} \
             ~{if nahr_check then "--nahr-check --flags ~{prefix}.carrier_flags.tsv" else ""} \
+            ~{if inner_check then "--inner-check" else ""} \
             --carrier-labels ~{prefix}.carrier_labels.tsv \
             --outside-bins ~{outside_bins} \
             --max-dev ~{max_dev} \
