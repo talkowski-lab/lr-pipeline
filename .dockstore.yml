@@ -944,6 +944,17 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: AnnotateAfByAncestry
+    primaryDescriptorPath: /wdl/07_ancestry_matching/AnnotateAfByAncestry.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: BinDepthWindows
     primaryDescriptorPath: /wdl/05_CNV_depth_calling/BinDepthWindows.wdl
     publish: true
