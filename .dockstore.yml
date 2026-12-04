@@ -200,6 +200,22 @@ workflows:
   # Annotation Utilities
   # --------------------
   - subclass: WDL
+    name: ApplyGDManualReview
+    primaryDescriptorPath: /wdl/annotation_utils/ApplyGDManualReview.wdl
+    filters:
+      branches:
+        - main
+      tags:
+        - /.*/
+  - subclass: WDL
+    name: ApplyGDGenotypeOverrides
+    primaryDescriptorPath: /wdl/annotation_utils/ApplyGDGenotypeOverrides.wdl
+    filters:
+      branches:
+        - main
+      tags:
+        - /.*/
+  - subclass: WDL
     name: AddEndTRs
     primaryDescriptorPath: /wdl/annotation_utils/AddEndTRs.wdl
     filters:

@@ -181,8 +181,8 @@ task ApplyCarrierLabelsToVcf {
 
         vin = pysam.VariantFile(a.vcf)
         hdr = vin.header
-        hdr.add_line('##FORMAT=<ID=NON_NAHR,Number=1,Type=Integer,Description="1: carrier relabelled as not NAHR between the '
-                     'flanking SD pair (CNV beyond the SDs, by depth review); GT set to 0/0">')
+        hdr.add_line('##FORMAT=<ID=NON_NAHR,Number=1,Type=Integer,Description="Carrier relabelled as not NAHR between the '
+                     'flanking SD pair; GT set to 0/0. 1: rejected by the automatic depth check. 2: by manual review">')
         hdr.add_line('##FORMAT=<ID=NAHR_REVIEW,Number=1,Type=String,Description="Which depth review rejected this carrier: '
                      'manual (manual review only), auto (automated outside-SD breakpoint check only), both, or unknown">')
         hdr.add_line('##FORMAT=<ID=OGT,Number=1,Type=String,Description="Genotype called before the depth review '
@@ -205,7 +205,7 @@ task ApplyCarrierLabelsToVcf {
                     gt = rec.samples[sm]["GT"]
                     rec.samples[sm]["OGT"] = "/".join("." if x is None else str(x) for x in gt)
                     rec.samples[sm]["GT"] = (0, 0)
-                    rec.samples[sm]["NON_NAHR"] = 1
+                    rec.samples[sm]["NON_NAHR"] = 2 if source in ("manual", "both") else 1
                     rec.samples[sm]["NAHR_REVIEW"] = source
                     by_source[source] += 1
                     n += 1
@@ -221,12 +221,24 @@ task ApplyCarrierLabelsToVcf {
         vout.close()
         PYSCRIPT
 
+        count_records() {
+            bcftools view -H "$1" | wc -l
+        }
+
+        assert_same_records() {
+            if [ "$(count_records "$1")" -ne "$(count_records "$2")" ]; then
+                echo "ERROR: $2 lost records relative to $1; every site must be kept, including AC=0" >&2
+                exit 1
+            fi
+        }
+
         python3 relabel.py \
             --vcf ~{vcf} \
             --labels ~{carrier_labels} \
             ~{"--manual " + manual_labels} \
             --out relabeled.vcf.gz \
             --summary ~{prefix}.relabel_summary.tsv
+        assert_same_records ~{vcf} relabeled.vcf.gz
 
         python3 /opt/sv-pipeline/05_annotation/scripts/compute_AFs.py relabeled.vcf.gz stdout \
             ~{"-p " + sample_pop_assignments} \
@@ -235,10 +247,12 @@ task ApplyCarrierLabelsToVcf {
             ~{"--allosomes-list " + allosomes_list} \
             | bgzip -c > ~{prefix}.full.vcf.gz
         tabix -p vcf ~{prefix}.full.vcf.gz
+        assert_same_records relabeled.vcf.gz ~{prefix}.full.vcf.gz
 
         if ~{if defined(keep_samples) then "true" else "false"}; then
             bcftools view -S ~{default="/dev/null" keep_samples} --force-samples \
                 -Oz -o releasable.vcf.gz relabeled.vcf.gz
+            assert_same_records relabeled.vcf.gz releasable.vcf.gz
 
             python3 /opt/sv-pipeline/05_annotation/scripts/compute_AFs.py releasable.vcf.gz stdout \
                 ~{"-p " + sample_pop_assignments} \
@@ -247,6 +261,7 @@ task ApplyCarrierLabelsToVcf {
                 ~{"--allosomes-list " + allosomes_list} \
                 | bgzip -c > ~{prefix}.releasable.vcf.gz
             tabix -p vcf ~{prefix}.releasable.vcf.gz
+            assert_same_records releasable.vcf.gz ~{prefix}.releasable.vcf.gz
         fi
     >>>
 

@@ -327,6 +327,9 @@ task PlotRegionDepth {
         Int outside_bins
         Float max_dev
         Boolean inner_check
+        Boolean only_manual = false
+        Boolean pair_fallback = false
+        File? from_vcf
         Int raster_px
         String prefix
         String docker
@@ -337,6 +340,7 @@ task PlotRegionDepth {
         set -euo pipefail
 
         cat > plot_gd_region_carrier_depth.R <<'RSCRIPT'
+        #!/usr/bin/env Rscript
         # Read-depth profiles of every carrier of the GD calls at each SD-pair region, from lr-annotation SummarizeGDCallDepth run with
         # traces_per_class large enough to keep all carriers. One page per region (the DEL and DUP records of a region together):
         # every carrier is a thin line (estimated copy number per bin, 2 = diploid), coloured DEL vs DUP; carriers are not averaged.
@@ -392,6 +396,14 @@ task PlotRegionDepth {
                             help = "non-SD bins next to each flanking SD (outer side) used by --nahr-check [%default]"),
                 make_option("--max-dev", type = "double", default = 0.5,
                             help = "--nahr-check: carrier flagged if the median CN of those bins is shifted by more than this in the CNV's direction [%default]"),
+                make_option("--only-manual", action = "store_true", default = FALSE,
+                            help = paste("only manual labels decide the final status: a carrier is non_NAHR when a --manual row says so,",
+                                         "never because the automatic check rejected it. The checks still run, so top<N>_<side> and",
+                                         "inner<N>_<side> ranking still works, and nothing is drawn green")),
+                make_option("--pair-fallback", action = "store_true", default = FALSE,
+                            help = paste("for a region with no flanking SD pair in --pairs-bed, run the check against the region's own",
+                                         "boundaries instead of skipping it. Off by default: without a pair the region is skipped and",
+                                         "only reported, since every carrier there is left unchecked and every top<N>_<side> score -Inf")),
                 make_option("--inner-check", action = "store_true", default = FALSE,
                             help = paste("also flag carriers whose CNV does not span the region (a breakpoint inside it)",
                                          "as 'CNV carrier, not NAHR'; needs --nahr-check")),
@@ -418,11 +430,23 @@ task PlotRegionDepth {
                                          "carriers labelled non_NAHR are drawn in orange; NAHR overrides the --nahr-check flag (no green);",
                                          "regions labelled false get a note in the header; blacklist regions are not plotted;",
                                          "sample may be top<N>_<left|right|any> (N carriers most shifted just outside that SD; needs --nahr-check)")),
+                make_option("--from-vcf", type = "character", default = NULL,
+                            help = paste("optional relabelled VCF: instead of running the review, take it from the VCF's FORMAT fields",
+                                         "(NON_NAHR, NAHR_REVIEW). Carriers rejected by manual review are drawn in orange, by the",
+                                         "automatic check in green. Cannot be combined with --nahr-check, --inner-check or --manual.",
+                                         "Needs bcftools on PATH")),
                 make_option("--carrier-labels", type = "character", default = NULL,
                             help = "optional TSV of every plotted carrier with its automatic and manual calls and final status (NAHR / non_NAHR)")
             )
         ))
         for (k in c("traces", "windows", "out")) if (is.null(opt[[k]])) stop("--", k, " is required (use -h for help)")
+
+        if (!is.null(opt$`from-vcf`)) {
+            for (k in c("nahr-check", "inner-check")) if (isTRUE(opt[[k]])) stop("--from-vcf cannot be combined with --", k)
+            if (!is.null(opt$manual)) stop("--from-vcf cannot be combined with --manual")
+        }
+        show_auto <- (opt$`nahr-check` && !opt$`only-manual`) || !is.null(opt$`from-vcf`)
+        show_manual <- !is.null(opt$manual) || !is.null(opt$`from-vcf`)
 
         font <- "Arial"
         sv_cols <- c(`non-carrier` = "grey70", DEL = "#C0392B", DUP = "#2166AC", `non-NAHR` = "#2CA02C", `manual non-NAHR` = "#FF7F00")
@@ -479,11 +503,19 @@ task PlotRegionDepth {
         if (opt$`nahr-check`) {
             if (is.null(flank_sd) || is.null(segdup)) stop("--nahr-check needs --pairs-bed and --segdup")
             bcols0 <- grep("^b[0-9]+$", names(tr), value = TRUE)
+            no_pair <- character(0)
             for (rg in intersect(regions$region, unique(tr$region))) {
                 b <- bins[region == rg][order(bin)]
                 r <- regions[region == rg]
                 p <- pb[chrom == r$chrom & start == r$start & end == r$end]
-                if (nrow(p) == 0) next
+                # a region with no flanking SD pair would otherwise be skipped silently, leaving every carrier unchecked
+                # and every top<N>_<side> score at -Inf: fall back to the region's own boundaries, so "outside" means
+                # outside the region
+                if (nrow(p) == 0) {
+                    no_pair <- c(no_pair, rg)
+                    if (!opt$`pair-fallback`) next
+                    p <- data.table(left_sd_start = r$start, right_sd_end = r$end)
+                }
                 o <- segdup[chrom == r$chrom]
                 in_sd <- vapply(seq_len(nrow(b)), function(k) any(o$sd_start < b$bin_end[k] & o$sd_end > b$bin_start[k]), logical(1))
                 lb <- tail(b[bin_end <= p$left_sd_start[1] & !in_sd]$bin, opt$`outside-bins`)
@@ -532,6 +564,13 @@ task PlotRegionDepth {
                                                          inner_last_bin, inner_bp, nahr)], opt$flags, sep = "\t")
             }
         }
+        if (opt$`nahr-check` && length(no_pair) > 0) {
+            message("WARNING: ", length(no_pair), " region(s) have no flanking SD pair in --pairs-bed, so the check ",
+                    if (opt$`pair-fallback`) "used the region boundaries instead: " else
+                        "SKIPPED them: every carrier is unchecked and every top<N>_<side> label there selects nobody. ",
+                    paste(head(no_pair, 10), collapse = ", "),
+                    if (length(no_pair) > 10) paste0(" ... and ", length(no_pair) - 10, " more") else "")
+        }
         # manual labels: rows with sample * first, then rows naming samples (ID or top<N>_<left|right|any>); within each, file order
         # (later rows win), so a specific sample's label overrides a region-wide one
         if (!is.null(manual)) {
@@ -557,11 +596,29 @@ task PlotRegionDepth {
                 tr[hit, manual := mk$label]
             }
         }
+        # --from-vcf: take the review straight from the VCF instead of recomputing it. Only flagged genotypes are read
+        # (NON_NAHR > 0); NAHR_REVIEW says which review rejected the carrier, so manual stays orange and automatic green.
+        if (!is.null(opt$`from-vcf`)) {
+            if (nchar(Sys.which("bcftools")) == 0) stop("--from-vcf needs bcftools on PATH")
+            rv <- fread(cmd = paste0("bcftools query -i 'FMT/NON_NAHR>0' ",
+                                     "-f '[%CHROM\t%POS\t%INFO/END\t%INFO/SVTYPE\t%SAMPLE\t%NAHR_REVIEW\n]' ",
+                                     shQuote(opt$`from-vcf`)),
+                        sep = "\t", header = FALSE,
+                        col.names = c("chrom", "pos", "end", "svtype", "sample", "review"))
+            if (nrow(rv) == 0) stop("--from-vcf: no genotype in ", opt$`from-vcf`, " has NON_NAHR > 0")
+            rv[, region := paste0(chrom, ":", pos - 1L, "-", end)]
+            rv <- unique(rv[, .(region, svtype, sample, review)])
+            tr[, nahr := TRUE]
+            tr[rv, on = .(region, svtype, sample),
+               `:=`(nahr = fifelse(i.review %in% c("manual", "both"), TRUE, FALSE),
+                    manual = fifelse(i.review %in% c("manual", "both"), "non_NAHR", NA_character_))]
+        }
         if (!is.null(opt$`carrier-labels`)) {
             cl <- tr[region %in% regions$region]
             if (!"nahr" %in% names(cl)) cl[, nahr := NA]
             for (k in c("outside_left_cn", "outside_right_cn")) if (!k %in% names(cl)) cl[, (k) := NA_real_]
-            cl[, final := fifelse(manual %in% "non_NAHR", "non_NAHR", fifelse(manual %in% "NAHR", "NAHR",
+            cl[, final := if (opt$`only-manual`) fifelse(manual %in% "non_NAHR", "non_NAHR", "NAHR") else
+                          fifelse(manual %in% "non_NAHR", "non_NAHR", fifelse(manual %in% "NAHR", "NAHR",
                           fifelse(nahr %in% FALSE, "non_NAHR", "NAHR")))]
             cl <- merge(cl, regions[, .(region, chrom, start, end)], by = "region")
             fwrite(cl[order(chrom, start, svtype, sample), .(region, chrom, start, end, svtype, call_id, batch, sample, cn, outside_left_cn,
@@ -658,11 +715,11 @@ task PlotRegionDepth {
             header <- paste0("het DEL: ", fmt(get_n("het DEL")), "    hom DEL: ", fmt(get_n("hom DEL")),
                              "    het DUP: ", fmt(get_n("het DUP")), "    hom DUP: ", fmt(get_n("hom DUP")))
             if (!is.null(manual)) t <- copy(t)[manual %in% "NAHR", nahr := TRUE]
-            if (opt$`nahr-check`) {
+            if (show_auto) {
                 header <- paste0(header, "    not NAHR: ", fmt(t[nahr == FALSE & !manual %in% "non_NAHR", uniqueN(paste(batch, sample))]))
                 t <- copy(t)[nahr == FALSE, svtype := "non-NAHR"]
             }
-            if (!is.null(manual)) {
+            if (show_manual) {
                 n_man <- t[manual %in% "non_NAHR", uniqueN(paste(batch, sample))]
                 if (n_man > 0) header <- paste0(header, "    manual non-NAHR: ", fmt(n_man))
                 if (any(t$manual %in% "false")) header <- paste0(header, "    manual: calls look false")
@@ -710,10 +767,10 @@ task PlotRegionDepth {
             }
             p <- p +
                 scale_colour_manual(values = sv_cols, name = NULL, drop = FALSE,
-                                    limits = c("non-carrier", "DEL", "DUP", if (opt$`nahr-check`) "non-NAHR", if (!is.null(manual)) "manual non-NAHR"),
+                                    limits = c("non-carrier", "DEL", "DUP", if (show_auto) "non-NAHR", if (show_manual) "manual non-NAHR"),
                                     labels = c(if (nrow(rt) > 0) paste0("non-carriers (random ", fmt(uniqueN(rt[, .(batch, sample)])), ")")
                                                else "non-carriers (mean +/- 2 SD)", "DEL carriers", "DUP carriers",
-                                               if (opt$`nahr-check`) "CNV, not NAHR", if (!is.null(manual)) "non-NAHR (manual)")) +
+                                               if (show_auto) "CNV, not NAHR", if (show_manual) "non-NAHR (manual)")) +
                 guides(colour = guide_legend(override.aes = list(shape = 15, size = 6))) +
                 coord_cartesian(xlim = xlim, ylim = c(0, 6), expand = FALSE) +
                 scale_y_continuous(breaks = 0:6) +
@@ -769,6 +826,9 @@ task PlotRegionDepth {
             ~{"--keep-samples " + keep_samples} \
             ~{if nahr_check then "--nahr-check --flags ~{prefix}.carrier_flags.tsv" else ""} \
             ~{if inner_check then "--inner-check" else ""} \
+            ~{if only_manual then "--only-manual" else ""} \
+            ~{if pair_fallback then "--pair-fallback" else ""} \
+            ~{"--from-vcf " + from_vcf} \
             --carrier-labels ~{prefix}.carrier_labels.tsv \
             --outside-bins ~{outside_bins} \
             --max-dev ~{max_dev} \
