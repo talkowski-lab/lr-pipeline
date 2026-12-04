@@ -73,11 +73,10 @@ task AnnotateContig {
         RuntimeAttr? runtime_attr_override
     }
 
-    String exclude_arg = if defined(exclude_samples) then "--force-samples -S ^~{exclude_samples}" else ""
-
     command <<<
         set -euo pipefail
 
+        exclude_arg="~{if defined(exclude_samples) then "--force-samples -S ^" + select_first([exclude_samples]) else ""}"
         cut -f2 ~{sample_groups} | sort | uniq -c | awk '{print $2 "\t" $1}' > ~{prefix}.group_counts.tsv
         cols=""
         for g in $(cut -f1 ~{prefix}.group_counts.tsv); do
@@ -85,18 +84,18 @@ task AnnotateContig {
                 cols="${cols:+$cols,}INFO/${t}_${g}"
             done
         done
-        if [[ -n "~{exclude_arg}" ]]; then
+        if [[ -n "$exclude_arg" ]]; then
             cols="INFO/AN,INFO/AC,INFO/AF,${cols}"
         fi
 
-        bcftools view -r ~{contig} ~{exclude_arg} -Ou ~{vcf} \
+        bcftools view -r ~{contig} $exclude_arg -Ou ~{vcf} \
             | bcftools +setGT -Ou -- -t q -n . -i '(FMT/DP=0 | FMT/DP=".") & FMT/PL="."' \
             | bcftools +fill-tags -Ou -- -S ~{sample_groups} -t AN,AC,AF,AC_Het,AC_Hom \
             | bcftools view -G -Oz -o tags.vcf.gz
         bcftools index -t tags.vcf.gz
 
         bcftools annotate -r ~{contig} -a tags.vcf.gz -c "$cols" -Ou ~{vcf} \
-            | bcftools view -I ~{exclude_arg} -Oz -o ~{prefix}.vcf.gz
+            | bcftools view -I $exclude_arg -Oz -o ~{prefix}.vcf.gz
         bcftools index -t ~{prefix}.vcf.gz
     >>>
 
