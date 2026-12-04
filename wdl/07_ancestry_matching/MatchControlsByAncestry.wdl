@@ -15,8 +15,9 @@ import "PcaAncestryTwoStudies.wdl"
 #    with the fraction of neighbours from each reference population (frac_<label>), and a cohort column.
 # 5. MatchControls: for each case, the n_controls control samples nearest in PC space (first match_n_pcs PCs, each
 #    weighted by sqrt(eigenvalue) so distances follow the variance each PC explains). Matching is with replacement: a
-#    control can be matched to several cases. Outputs case -> comma-separated controls, the long table with distances,
-#    and how many times each control was matched.
+#    control can be matched to several cases. Cases listed in exclude_cases (one sample ID per line, e.g. low-call
+#    samples) get no controls, so their controls do not enter the matched-control counts of step 6. Outputs case ->
+#    comma-separated controls, the long table with distances, and how many times each control was matched.
 # 6. Case annotation: every case variant (multiallelic records split into biallelic ones, left-aligned when ref_fa is
 #    given) is looked up in the control call set by CHROM:POS:REF:ALT (control records split the same way, read with
 #    remote tabix at the case positions). For a match, INFO gets AF, AC, AN, N_HET, N_HOMREF and N_HOMALT computed from
@@ -37,6 +38,7 @@ workflow MatchControlsByAncestry {
 
         String case_name = "CDP"
         String control_name = "AoU"
+        File? exclude_cases
         Float min_af = 0.01
         Boolean ref_pass_only = false
         Boolean case_pass_only = true
@@ -167,6 +169,7 @@ workflow MatchControlsByAncestry {
         input:
             study_ancestry = Pca.study_ancestry,
             eigenvalues = Pca.eigenvalues,
+            exclude_cases = exclude_cases,
             case_name = case_name,
             control_name = control_name,
             n_controls = n_controls,
@@ -330,6 +333,7 @@ task MatchControls {
     input {
         File study_ancestry
         File? eigenvalues
+        File? exclude_cases
         String case_name
         String control_name
         Int n_controls
@@ -358,7 +362,14 @@ task MatchControls {
         def coords(r):
             return [float(r[c]) * wi for c, wi in zip(pcs, w)]
 
-        cases = [r for r in rows if r["cohort"] == "~{case_name}"]
+        # blacklisted cases (one sample ID per line) get no controls, so they also drop out of control_weights
+        excl_path = "~{exclude_cases}"
+        excluded = {x.strip() for x in open(excl_path) if x.strip()} if excl_path else set()
+        all_cases = [r for r in rows if r["cohort"] == "~{case_name}"]
+        unknown = excluded - {r["sample_id"] for r in all_cases}
+        if unknown:
+            print(f"warning: {len(unknown)} exclude_cases IDs are not ~{case_name} samples in study_ancestry, e.g. {sorted(unknown)[:5]}")
+        cases = [r for r in all_cases if r["sample_id"] not in excluded]
         controls = [(r["sample_id"], r["assigned_ancestry"], coords(r)) for r in rows if r["cohort"] == "~{control_name}"]
         if len(controls) < ~{n_controls}:
             raise SystemExit(f"only {len(controls)} ~{control_name} samples, fewer than n_controls = ~{n_controls}")
@@ -379,7 +390,7 @@ task MatchControls {
             o.write("~{control_name}_sample\ttimes_matched\n")
             for s, n in sorted(times.items(), key=lambda t: (-t[1], t[0])):
                 o.write(f"{s}\t{n}\n")
-        print(f"{len(cases)} cases, {len(controls)} controls, {len(times)} distinct controls matched, "
+        print(f"{len(cases)} cases ({len(all_cases) - len(cases)} excluded), {len(controls)} controls, {len(times)} distinct controls matched, "
               f"max times one control is matched: {max(times.values()) if times else 0}; PCs used: {len(pcs)}")
         CODE
     >>>

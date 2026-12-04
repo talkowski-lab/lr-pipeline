@@ -9,9 +9,11 @@ import "MatchControlsByAncestry.wdl"
 #    are nearest in PC space (Euclidean distance over the first match_n_pcs PCs). With eigenvalues (the smartpca .eval
 #    output of the same run), each PC is weighted by sqrt(eigenvalue), so distances follow the variance each PC
 #    explains; without it, all PCs weigh the same. Matching is with replacement: a control can be matched to several
-#    cases. Outputs: matched_controls.tsv (case sample, comma-separated matched controls, nearest first),
-#    matched_pairs.tsv (one row per case-control pair: ancestries, rank, PC distance) and control_weights.tsv (times
-#    each control was matched).
+#    cases. Cases listed in exclude_cases (one sample ID per line, e.g. low-call samples) are not matched, so they and
+#    their would-be controls are left out of all outputs, including control_weights.tsv, which sets the matched-control
+#    frequencies in AnnotateCaseWithControlCounts. Outputs: matched_controls.tsv (case sample, comma-separated matched
+#    controls, nearest first), matched_pairs.tsv (one row per case-control pair: ancestries, rank, PC distance) and
+#    control_weights.tsv (times each control was matched).
 # 2. PlotMatches: PC1 vs PC2 and PC3 vs PC4 with each case as a filled dot, each matched control as an open circle and a
 #    line from each case to each of its controls, coloured by assigned ancestry in the gnomAD palette (AFR, AMR, EAS,
 #    EUR, SAS/CSA, ASJ, remaining/unassigned grey; MID and OCE, absent from that palette, get brown and black). PDF in
@@ -23,6 +25,7 @@ workflow MatchControlsFromPca {
         String prefix
 
         File? eigenvalues
+        File? exclude_cases
         String case_name = "CDP"
         String control_name = "AoU"
         Int n_controls = 5
@@ -40,6 +43,7 @@ workflow MatchControlsFromPca {
         input:
             study_ancestry = study_ancestry,
             eigenvalues = eigenvalues,
+            exclude_cases = exclude_cases,
             case_name = case_name,
             control_name = control_name,
             n_controls = n_controls,
