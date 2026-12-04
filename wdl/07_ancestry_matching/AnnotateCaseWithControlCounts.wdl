@@ -3,18 +3,24 @@ version 1.0
 import "../utils/Structs.wdl"
 import "MatchControlsByAncestry.wdl"
 
-# Annotate a case VCF with allele counts from a control call set, overall and in the ancestry-matched controls (e.g. the
-# control_weights.tsv output of MatchControlsFromPca).
+# Annotate a case VCF with allele counts from the case genotypes and from a control call set, overall and in the
+# ancestry-matched controls (e.g. the control_weights.tsv output of MatchControlsFromPca), each also per genetic ancestry
+# when sample_ancestry is given (two columns, no header: sample ID, ancestry; case and control samples in one file, e.g.
+# each matched control labelled with the ancestry of its case so that both sides of a pair fall in the same group).
 # 1. CaseSites: every case variant (multiallelic records split into biallelic ones, left-aligned when ref_fa is given)
 #    as CHROM, POS, REF, ALT, and the positions joined into fetch regions (gaps <= site_merge_gap bp).
 # 2. ControlStats, scattered over the control files (gs:// paths read in place with remote tabix, n_parallel batches of
 #    regions_per_batch regions at a time; set requester_pays_project for requester-pays buckets): control records at
 #    the case positions, split the same way, kept when CHROM:POS:REF:ALT matches a case variant, then AF, AC, AN,
 #    N_HET, N_HOMREF and N_HOMALT computed from the genotypes for all control samples, the matched controls counted once,
-#    and the matched controls counted once per case they were matched to (bcftools +fill-tags sample groups).
+#    the matched controls counted once per case they were matched to, and the matched controls of each ancestry in
+#    sample_ancestry (bcftools +fill-tags sample groups).
 # 3. ConcatStats: the per-file counts joined into one tabix-indexed table.
-# 4. AnnotateCase, scattered over the case files: the counts added to INFO as <control_name>_*, <control_name>_CTRL_*
-#    and <control_name>_CTRL_DUP_*; case variants with no control record are left unannotated.
+# 4. AnnotateCase, scattered over the case files: the same six counts computed from the case genotypes for all case
+#    samples (<case_name>_*) and each ancestry (<case_name>_<ancestry>_*; 0/0 genotypes with no depth and no PL counted
+#    as missing, as GATK does for AN), and the control counts added as <control_name>_*, <control_name>_CTRL_*,
+#    <control_name>_CTRL_DUP_* and <control_name>_CTRL_<ancestry>_*; case variants with no control record get no
+#    control fields. Existing INFO fields (e.g. AF, VEP CSQ) are kept.
 # 5. ConcatCase: the annotated case shards joined into one VCF.
 
 workflow AnnotateCaseWithControlCounts {
@@ -28,6 +34,7 @@ workflow AnnotateCaseWithControlCounts {
 
         String case_name = "CDP"
         String control_name = "AoU"
+        File? sample_ancestry
         Boolean control_pass_only = false
         Boolean control_gvcf = false
         String? requester_pays_project
@@ -67,6 +74,7 @@ workflow AnnotateCaseWithControlCounts {
                 case_regions_bed = CaseSites.regions_bed,
                 case_sites_tsv = CaseSites.sites_tsv,
                 control_weights = control_weights,
+                sample_ancestry = sample_ancestry,
                 pass_only = control_pass_only,
                 gvcf = control_gvcf,
                 ref_fa = ref_fa,
@@ -83,6 +91,7 @@ workflow AnnotateCaseWithControlCounts {
     call MatchControlsByAncestry.ConcatStats {
         input:
             stats_tsvs = ControlStats.stats_tsv,
+            sample_ancestry = sample_ancestry,
             control_name = control_name,
             prefix = prefix,
             docker = bcftools_docker,
@@ -96,6 +105,8 @@ workflow AnnotateCaseWithControlCounts {
                 vcf_idx = case_vcf_idxs[i],
                 stats_tsv = ConcatStats.stats_tsv,
                 stats_tsv_idx = ConcatStats.stats_tsv_idx,
+                sample_ancestry = sample_ancestry,
+                case_name = case_name,
                 control_name = control_name,
                 ref_fa = ref_fa,
                 ref_fai = ref_fai,

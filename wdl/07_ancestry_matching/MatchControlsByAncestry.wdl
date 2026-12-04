@@ -233,6 +233,7 @@ workflow MatchControlsByAncestry {
                 vcf_idx = case_vcf_idxs[i],
                 stats_tsv = ConcatStats.stats_tsv,
                 stats_tsv_idx = ConcatStats.stats_tsv_idx,
+                case_name = case_name,
                 control_name = control_name,
                 ref_fa = ref_fa,
                 ref_fai = ref_fai,
@@ -521,6 +522,7 @@ task ControlStats {
         File case_regions_bed
         File case_sites_tsv
         File control_weights
+        File? sample_ancestry
         Boolean pass_only
         Boolean gvcf
         File? ref_fa
@@ -552,11 +554,17 @@ task ControlStats {
         export GCS_OAUTH_TOKEN=$(bash get_token.sh)
 
         # sample groups for bcftools +fill-tags: ALL = every control sample; CTRL = matched controls; W<m> = controls
-        # matched to m cases (summed with weight m for the counts that count each match)
+        # matched to m cases (summed with weight m for the counts that count each match); CTRL_<ancestry> = matched
+        # controls of that ancestry in sample_ancestry
+        if [ -n "~{sample_ancestry}" ]; then cp ~{sample_ancestry} anc.tsv; else : > anc.tsv; fi
+        cut -f2 anc.tsv | sort -u > ancestries.txt
         bcftools query -l "$INPUT" > samples.txt
-        awk -F'\t' 'FNR == NR {if (FNR > 1) w[$1] = $2; next}
-            {g = "ALL"; if ($1 in w) g = g ",CTRL,W" w[$1]; print $1 "\t" g}' ~{control_weights} samples.txt > groups.txt
-        echo "$(wc -l < samples.txt) samples, $(grep -c CTRL groups.txt || true) matched controls in this file"
+        awk -F'\t' 'FILENAME == ARGV[1] {if (FNR > 1) w[$1] = $2; next}
+            FILENAME == ARGV[2] {a[$1] = $2; next}
+            {g = "ALL"; if ($1 in w) {g = g ",CTRL,W" w[$1]; if ($1 in a) g = g ",CTRL_" a[$1]}; print $1 "\t" g}' \
+            ~{control_weights} anc.tsv samples.txt > groups.txt
+        export STAT_GROUPS="ALL CTRL DUP$(sed 's/^/ CTRL_/' ancestries.txt | tr -d '\n')"
+        echo "$(wc -l < samples.txt) samples, $(grep -c CTRL groups.txt || true) matched controls in this file; groups: $STAT_GROUPS"
 
         gzip -cd ~{case_sites_tsv} | awk -F'\t' '{print $1 ":" $2 ":" $3 ":" $4 > "case.ids"; print $1 "\t" $2 > "case.pos.tmp"}'
         uniq case.pos.tmp > case.pos
@@ -568,29 +576,35 @@ task ControlStats {
             {c++; print > f}' regions.bed
         echo "$(wc -l < regions.bed) case regions on contigs in this file, $(ls batches | wc -l) batches"
 
-        # per variant: AF, AC, AN, N_HET, N_HOMREF, N_HOMALT for ALL, CTRL (each matched control once) and the weighted
-        # W<m> groups (each matched control counted once per case); N_HOMREF = NS - N_HET - N_HOMALT - hemizygous ALT
+        # per variant and sample group: AF, AC, AN, N_HET, N_HOMREF, N_HOMALT (N_HOMREF = NS - N_HET - N_HOMALT - hemizygous
+        # ALT) for each group in the groups list, in that order; DUP sums the W<m> groups with weight m (each matched control
+        # counted once per case it is matched to)
         cat > summarize.awk <<'EOF'
         function stats(ac, an, ns, het, hom, hemi,    homalt, af) {
             ac += 0; an += 0; ns += 0; het += 0; hemi += 0; homalt = (hom + 0) / 2
             af = an > 0 ? sprintf("%.6g", ac / an) : "."
             return af OFS ac OFS an OFS het OFS (ns - het - homalt - hemi) OFS homalt
         }
-        BEGIN {FS = OFS = "\t"}
+        function group(g) {
+            return stats(v["AC_" g], v["AN_" g], v["NS_" g], v["AC_Het_" g], v["AC_Hom_" g], v["AC_Hemi_" g])
+        }
+        BEGIN {FS = OFS = "\t"; ng = split(groups, G, " ")}
         {
             delete v
             n = split($5, kv, ";")
             for (i = 1; i <= n; i++) {split(kv[i], p, "="); v[p[1]] = p[2]}
-            ac = an = ns = het = hom = hemi = 0
-            for (k in v) if (k ~ /^AN_W[0-9]+$/) {
-                m = substr(k, 5) + 0; g = "_W" m
-                an += m * v[k]; ac += m * v["AC" g]; ns += m * v["NS" g]
-                het += m * v["AC_Het" g]; hom += m * v["AC_Hom" g]; hemi += m * v["AC_Hemi" g]
+            out = $1 OFS $2 OFS $3 OFS $4
+            for (j = 1; j <= ng; j++) {
+                if (G[j] != "DUP") {out = out OFS group(G[j]); continue}
+                ac = an = ns = het = hom = hemi = 0
+                for (k in v) if (k ~ /^AN_W[0-9]+$/) {
+                    m = substr(k, 5) + 0; g = "_W" m
+                    an += m * v[k]; ac += m * v["AC" g]; ns += m * v["NS" g]
+                    het += m * v["AC_Het" g]; hom += m * v["AC_Hom" g]; hemi += m * v["AC_Hemi" g]
+                }
+                out = out OFS stats(ac, an, ns, het, hom, hemi)
             }
-            print $1, $2, $3, $4, \
-                stats(v["AC_ALL"], v["AN_ALL"], v["NS_ALL"], v["AC_Het_ALL"], v["AC_Hom_ALL"], v["AC_Hemi_ALL"]), \
-                stats(v["AC_CTRL"], v["AN_CTRL"], v["NS_CTRL"], v["AC_Het_CTRL"], v["AC_Hom_CTRL"], v["AC_Hemi_CTRL"]), \
-                stats(ac, an, ns, het, hom, hemi)
+            print out
         }
         EOF
 
@@ -608,7 +622,7 @@ task ControlStats {
                 | bcftools view -i 'ID=@case.ids' -Ou \
                 | bcftools +fill-tags -Ou -- -S groups.txt -t AN,AC,NS,AC_Het,AC_Hom,AC_Hemi \
                 | bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO\n' \
-                | awk -f summarize.awk > "$out"; then
+                | awk -v groups="$STAT_GROUPS" -f summarize.awk > "$out"; then
                 exit 0
             fi
             echo "retrying $bed (attempt $attempt failed)" >&2
@@ -651,6 +665,7 @@ task ControlStats {
 task ConcatStats {
     input {
         Array[File] stats_tsvs
+        File? sample_ancestry
         String control_name
         String prefix
         String docker
@@ -660,8 +675,9 @@ task ConcatStats {
     command <<<
         set -euo pipefail
 
+        if [ -n "~{sample_ancestry}" ]; then cp ~{sample_ancestry} anc.tsv; else : > anc.tsv; fi
         cols=""
-        for set in "" _CTRL _CTRL_DUP; do
+        for set in "" _CTRL _CTRL_DUP $(cut -f2 anc.tsv | sort -u | sed 's/^/_CTRL_/'); do
             for f in AF AC AN N_HET N_HOMREF N_HOMALT; do
                 cols="$cols\t~{control_name}${set}_${f}"
             done
@@ -705,6 +721,8 @@ task AnnotateCase {
         File vcf_idx
         File stats_tsv
         File stats_tsv_idx
+        File? sample_ancestry
+        String case_name
         String control_name
         File? ref_fa
         File? ref_fai
@@ -718,15 +736,14 @@ task AnnotateCase {
     command <<<
         set -euo pipefail
 
+        if [ -n "~{sample_ancestry}" ]; then cp ~{sample_ancestry} anc.tsv; else : > anc.tsv; fi
+        cut -f2 anc.tsv | sort -u > ancestries.txt
+        C="~{case_name}"
         P="~{control_name}"
-        cols="CHROM,POS,REF,ALT"
-        : > header.txt
-        for set in "" _CTRL _CTRL_DUP; do
-            case "$set" in
-                "") what="all $P samples" ;;
-                _CTRL) what="$P samples matched as controls, each counted once" ;;
-                _CTRL_DUP) what="$P samples matched as controls, each counted once per case it is matched to" ;;
-            esac
+
+        # INFO header lines and annotate columns, one set of AF, AC, AN, N_HET, N_HOMREF, N_HOMALT per sample set
+        add_set() {
+            local name="$1" what="$2" f type desc
             for f in AF AC AN N_HET N_HOMREF N_HOMALT; do
                 case "$f" in
                     AF) type=Float; desc="Allele frequency" ;;
@@ -736,13 +753,81 @@ task AnnotateCase {
                     N_HOMREF) type=Integer; desc="Number of homozygous reference genotypes" ;;
                     N_HOMALT) type=Integer; desc="Number of homozygous alternate genotypes" ;;
                 esac
-                echo "##INFO=<ID=${P}${set}_${f},Number=A,Type=${type},Description=\"${desc} in ${what}\">" >> header.txt
-                cols="${cols},INFO/${P}${set}_${f}"
+                echo "##INFO=<ID=${name}_${f},Number=A,Type=${type},Description=\"${desc} in ${what}\">" >> "$hdr"
+                cols="${cols},INFO/${name}_${f}"
             done
-        done
+        }
+        hdr=control_header.txt; : > "$hdr"; cols="CHROM,POS,REF,ALT"
+        add_set "$P" "all $P samples"
+        add_set "${P}_CTRL" "$P samples matched as controls, each counted once"
+        add_set "${P}_CTRL_DUP" "$P samples matched as controls, each counted once per case it is matched to"
+        while read -r a; do
+            add_set "${P}_CTRL_${a}" "$P samples matched as controls with ancestry ${a}, each counted once"
+        done < ancestries.txt
+        control_cols="$cols"
+        hdr=case_header.txt; : > "$hdr"; cols="CHROM,POS,REF,ALT"
+        add_set "$C" "all $C samples"
+        groups="ALL"
+        while read -r a; do
+            add_set "${C}_${a}" "$C samples with ancestry ${a}"
+            groups="$groups $a"
+        done < ancestries.txt
+        case_cols="$cols"
 
-        bcftools norm ~{norm_ref_arg} -m-any -Ou ~{vcf} \
-            | bcftools annotate -a ~{stats_tsv} -h header.txt -c "$cols" -Oz -o ~{prefix}.annotated.vcf.gz
+        # per variant and sample group: AF, AC, AN, N_HET, N_HOMREF, N_HOMALT (N_HOMREF = NS - N_HET - N_HOMALT - hemizygous
+        # ALT) for each group in the groups list, in that order; DUP sums the W<m> groups with weight m (each matched control
+        # counted once per case it is matched to)
+        cat > summarize.awk <<'EOF'
+        function stats(ac, an, ns, het, hom, hemi,    homalt, af) {
+            ac += 0; an += 0; ns += 0; het += 0; hemi += 0; homalt = (hom + 0) / 2
+            af = an > 0 ? sprintf("%.6g", ac / an) : "."
+            return af OFS ac OFS an OFS het OFS (ns - het - homalt - hemi) OFS homalt
+        }
+        function group(g) {
+            return stats(v["AC_" g], v["AN_" g], v["NS_" g], v["AC_Het_" g], v["AC_Hom_" g], v["AC_Hemi_" g])
+        }
+        BEGIN {FS = OFS = "\t"; ng = split(groups, G, " ")}
+        {
+            delete v
+            n = split($5, kv, ";")
+            for (i = 1; i <= n; i++) {split(kv[i], p, "="); v[p[1]] = p[2]}
+            out = $1 OFS $2 OFS $3 OFS $4
+            for (j = 1; j <= ng; j++) {
+                if (G[j] != "DUP") {out = out OFS group(G[j]); continue}
+                ac = an = ns = het = hom = hemi = 0
+                for (k in v) if (k ~ /^AN_W[0-9]+$/) {
+                    m = substr(k, 5) + 0; g = "_W" m
+                    an += m * v[k]; ac += m * v["AC" g]; ns += m * v["NS" g]
+                    het += m * v["AC_Het" g]; hom += m * v["AC_Hom" g]; hemi += m * v["AC_Hemi" g]
+                }
+                out = out OFS stats(ac, an, ns, het, hom, hemi)
+            }
+            print out
+        }
+        EOF
+
+        # case counts from the case genotypes: every sample (ALL) and each ancestry in sample_ancestry; when FORMAT/DP and
+        # FORMAT/PL are defined, 0/0 genotypes with no depth and no PL are counted as missing, as GATK does for AN
+        bcftools norm ~{norm_ref_arg} -m-any -Oz -o split.vcf.gz ~{vcf}
+        bcftools query -l split.vcf.gz > samples.txt
+        awk -F'\t' 'FILENAME == ARGV[1] {a[$1] = $2; next} {g = "ALL"; if ($1 in a) g = g "," a[$1]; print $1 "\t" g}' \
+            anc.tsv samples.txt > groups.txt
+        echo "$(wc -l < samples.txt) $C samples, $(awk -F'\t' '$2 != "ALL"' groups.txt | wc -l) with an ancestry; groups: $groups"
+        if bcftools view -h split.vcf.gz | grep -q '^##FORMAT=<ID=PL,' && bcftools view -h split.vcf.gz | grep -q '^##FORMAT=<ID=DP,'; then
+            nodata_missing() { bcftools +setGT -Ou -- -t q -n . -i '(FMT/DP=0 | FMT/DP=".") & FMT/PL="."'; }
+        else
+            nodata_missing() { cat; }
+        fi
+        bcftools annotate -x INFO -Ou split.vcf.gz \
+            | nodata_missing \
+            | bcftools +fill-tags -Ou -- -S groups.txt -t AN,AC,NS,AC_Het,AC_Hom,AC_Hemi \
+            | bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO\n' \
+            | awk -v groups="$groups" -f summarize.awk \
+            | sort -k1,1 -k2,2n -k3,3 -k4,4 -u | bgzip -c > case_stats.tsv.gz
+        tabix -s1 -b2 -e2 case_stats.tsv.gz
+
+        bcftools annotate -a ~{stats_tsv} -h control_header.txt -c "$control_cols" -Ou split.vcf.gz \
+            | bcftools annotate -a case_stats.tsv.gz -h case_header.txt -c "$case_cols" -Oz -o ~{prefix}.annotated.vcf.gz
         bcftools index -t ~{prefix}.annotated.vcf.gz
         n_all=$(bcftools index -n ~{prefix}.annotated.vcf.gz)
         n_hit=$(bcftools view -H -i "INFO/${P}_AN>=0" ~{prefix}.annotated.vcf.gz | wc -l)
@@ -757,7 +842,7 @@ task AnnotateCase {
     RuntimeAttr default_attr = object {
         cpu_cores: 1,
         mem_gb: 4,
-        disk_gb: 3 * ceil(size(vcf, "GB")) + ceil(size(stats_tsv, "GB")) + ceil(size(ref_fa, "GB")) + 10,
+        disk_gb: 4 * ceil(size(vcf, "GB")) + ceil(size(stats_tsv, "GB")) + ceil(size(ref_fa, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
