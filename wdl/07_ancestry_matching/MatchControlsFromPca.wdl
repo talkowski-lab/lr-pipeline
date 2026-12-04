@@ -8,8 +8,10 @@ import "MatchControlsByAncestry.wdl"
 # 1. SelectControls: for each sample whose cohort is case_name, the n_controls samples whose cohort is control_name that
 #    are nearest in PC space (Euclidean distance over the first match_n_pcs PCs). With eigenvalues (the smartpca .eval
 #    output of the same run), each PC is weighted by sqrt(eigenvalue), so distances follow the variance each PC
-#    explains; without it, all PCs weigh the same. Matching is with replacement: a control can be matched to several
-#    cases. Cases listed in exclude_cases (one sample ID per line, e.g. low-call samples) are not matched, so they and
+#    explains; without it, all PCs weigh the same. With unique_controls (default), matching is without replacement: each
+#    control goes to at most one case; controls are handed out in n_controls rounds, in each round every case takes its
+#    nearest free control and the case with the closest one picks first. With unique_controls = false, matching is with
+#    replacement: a control can be matched to several cases. Cases listed in exclude_cases (one sample ID per line, e.g. low-call samples) are not matched, so they and
 #    their would-be controls are left out of all outputs, including control_weights.tsv, which sets the matched-control
 #    frequencies in AnnotateCaseWithControlCounts. Outputs: matched_controls.tsv (case sample, comma-separated matched
 #    controls, nearest first), matched_pairs.tsv (one row per case-control pair: ancestries, rank, PC distance) and
@@ -30,6 +32,7 @@ workflow MatchControlsFromPca {
         String control_name = "AoU"
         Int n_controls = 5
         Int match_n_pcs = 10
+        Boolean unique_controls = true
         File? arial_ttf
 
         String python_docker = "python:3.11-slim"
@@ -48,6 +51,7 @@ workflow MatchControlsFromPca {
             control_name = control_name,
             n_controls = n_controls,
             match_n_pcs = match_n_pcs,
+            unique_controls = unique_controls,
             prefix = prefix,
             docker = python_docker,
             runtime_attr_override = runtime_attr_match_controls

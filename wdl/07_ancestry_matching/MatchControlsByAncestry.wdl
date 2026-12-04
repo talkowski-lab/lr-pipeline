@@ -14,8 +14,11 @@ import "PcaAncestryTwoStudies.wdl"
 #    only), PCA fit on the reference and case/control projected (PcaAncestryProjection), kNN ancestry label per sample
 #    with the fraction of neighbours from each reference population (frac_<label>), and a cohort column.
 # 5. MatchControls: for each case, the n_controls control samples nearest in PC space (first match_n_pcs PCs, each
-#    weighted by sqrt(eigenvalue) so distances follow the variance each PC explains). Matching is with replacement: a
-#    control can be matched to several cases. Cases listed in exclude_cases (one sample ID per line, e.g. low-call
+#    weighted by sqrt(eigenvalue) so distances follow the variance each PC explains). With unique_controls (default),
+#    matching is without replacement: each control goes to at most one case. Controls are handed out in n_controls
+#    rounds; in each round every case gets its nearest control not yet taken, and the case whose nearest free control
+#    is closest picks first, so every case gets its k-th control before any case gets its (k+1)-th. With
+#    unique_controls = false, matching is with replacement: a control can be matched to several cases. Cases listed in exclude_cases (one sample ID per line, e.g. low-call
 #    samples) get no controls, so their controls do not enter the matched-control counts of step 6. Outputs case ->
 #    comma-separated controls, the long table with distances, and how many times each control was matched.
 # 6. Case annotation: every case variant (multiallelic records split into biallelic ones, left-aligned when ref_fa is
@@ -62,6 +65,7 @@ workflow MatchControlsByAncestry {
         Float min_prob = 0.75
         Int n_controls = 5
         Int match_n_pcs = 10
+        Boolean unique_controls = true
         Int site_merge_gap = 1000
 
         File? ref_fa
@@ -174,6 +178,7 @@ workflow MatchControlsByAncestry {
             control_name = control_name,
             n_controls = n_controls,
             match_n_pcs = match_n_pcs,
+            unique_controls = unique_controls,
             prefix = prefix,
             docker = python_docker,
             runtime_attr_override = runtime_attr_match_controls
@@ -338,6 +343,7 @@ task MatchControls {
         String control_name
         Int n_controls
         Int match_n_pcs
+        Boolean unique_controls
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
@@ -371,16 +377,47 @@ task MatchControls {
             print(f"warning: {len(unknown)} exclude_cases IDs are not ~{case_name} samples in study_ancestry, e.g. {sorted(unknown)[:5]}")
         cases = [r for r in all_cases if r["sample_id"] not in excluded]
         controls = [(r["sample_id"], r["assigned_ancestry"], coords(r)) for r in rows if r["cohort"] == "~{control_name}"]
-        if len(controls) < ~{n_controls}:
-            raise SystemExit(f"only {len(controls)} ~{control_name} samples, fewer than n_controls = ~{n_controls}")
+        unique = "~{unique_controls}" == "true"
+        need = ~{n_controls} * len(cases) if unique else ~{n_controls}
+        if len(controls) < need:
+            raise SystemExit(f"only {len(controls)} ~{control_name} samples, fewer than the {need} needed")
+
+        # candidate controls per case, nearest first; without replacement at most n_controls * n_cases controls are
+        # taken in all, so the nearest that many always leave a free one
+        cand = {}
+        for r in cases:
+            x = coords(r)
+            cand[r["sample_id"]] = heapq.nsmallest(need, ((math.dist(x, c[2]), c) for c in controls), key=lambda t: t[0])
+        picked = {r["sample_id"]: [] for r in cases}
+        if unique:
+            taken = set()
+            ptr = {s: 0 for s in picked}
+            for _ in range(~{n_controls}):
+                heap = []
+                for s in picked:
+                    while cand[s][ptr[s]][1][0] in taken:
+                        ptr[s] += 1
+                    heap.append((cand[s][ptr[s]][0], s))
+                heapq.heapify(heap)
+                while heap:
+                    d, s = heapq.heappop(heap)
+                    while cand[s][ptr[s]][1][0] in taken:
+                        ptr[s] += 1
+                    if cand[s][ptr[s]][0] > d:
+                        heapq.heappush(heap, (cand[s][ptr[s]][0], s))
+                        continue
+                    picked[s].append(cand[s][ptr[s]])
+                    taken.add(cand[s][ptr[s]][1][0])
+                    ptr[s] += 1
+        else:
+            picked = cand
 
         times = collections.Counter()
         with open("~{prefix}.matched_controls.tsv", "w") as m, open("~{prefix}.matched_pairs.tsv", "w") as p:
             m.write("~{case_name}_sample\tmatched_~{control_name}_samples\n")
             p.write("~{case_name}_sample\t~{case_name}_ancestry\trank\t~{control_name}_sample\t~{control_name}_ancestry\tpc_distance\n")
             for r in cases:
-                x = coords(r)
-                nearest = heapq.nsmallest(~{n_controls}, ((math.dist(x, c[2]), c) for c in controls), key=lambda t: t[0])
+                nearest = picked[r["sample_id"]]
                 m.write(r["sample_id"] + "\t" + ",".join(c[0] for _, c in nearest) + "\n")
                 for rank, (d, c) in enumerate(nearest, 1):
                     p.write(f"{r['sample_id']}\t{r['assigned_ancestry']}\t{rank}\t{c[0]}\t{c[1]}\t{d:.6g}\n")
