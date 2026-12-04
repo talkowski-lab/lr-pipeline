@@ -953,6 +953,16 @@ workflows:
         - xz_analyses
       tags:
         - /.*/
+  - subclass: WDL
+    name: AnnotateGnomadFrequencies
+    primaryDescriptorPath: /wdl/07_ancestry_matching/AnnotateGnomadFrequencies.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
 
   - subclass: WDL
     name: BinDepthWindows
