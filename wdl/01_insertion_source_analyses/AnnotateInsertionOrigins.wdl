@@ -32,6 +32,13 @@ workflow AnnotateInsertionOrigins {
         File genomic_superdups
         File t2t_genes
         File rmsk_txt
+        File giab_tr_bed
+        File refseq_rna_fa
+        File refseq_psl
+        File refseq_genes
+        File contamination_fa
+        Array[File] primate_fas
+        Array[String] primate_names
 
         String insertion_annotation_docker
         String repeatmasker_docker
@@ -45,6 +52,10 @@ workflow AnnotateInsertionOrigins {
         RuntimeAttr? runtime_attr_iterative_hg38
         RuntimeAttr? runtime_attr_iterative_t2t
         RuntimeAttr? runtime_attr_concat
+        RuntimeAttr? runtime_attr_combine_queries
+        RuntimeAttr? runtime_attr_align_contamination
+        RuntimeAttr? runtime_attr_align_primate
+        RuntimeAttr? runtime_attr_annotate_unresolved
     }
 
     scatter (i in range(length(contigs))) {
@@ -112,6 +123,10 @@ workflow AnnotateInsertionOrigins {
                 sd_copies_bed = sd_copies_bed,
                 genomic_superdups = genomic_superdups,
                 t2t_genes = t2t_genes,
+                giab_tr_bed = giab_tr_bed,
+                refseq_rna_fa = refseq_rna_fa,
+                refseq_psl = refseq_psl,
+                refseq_genes = refseq_genes,
                 prefix = "~{prefix}.~{contigs[i]}.stage1",
                 docker = insertion_annotation_docker,
                 runtime_attr_override = runtime_attr_stage
@@ -238,8 +253,48 @@ workflow AnnotateInsertionOrigins {
             runtime_attr_override = runtime_attr_concat
     }
 
+    call CombineQueries {
+        input:
+            fas = select_all(Stage4.unresolved_queries),
+            prefix = "~{prefix}.unresolved",
+            docker = insertion_annotation_docker,
+            runtime_attr_override = runtime_attr_combine_queries
+    }
+
+    call AlignMinimap2 as AlignContamination {
+        input:
+            queries_fa = CombineQueries.combined_fa,
+            ref_fa = contamination_fa,
+            prefix = "~{prefix}.unresolved.contamination",
+            docker = insertion_annotation_docker,
+            runtime_attr_override = runtime_attr_align_contamination
+    }
+
+    scatter (j in range(length(primate_fas))) {
+        call AlignMinimap2 as AlignPrimate {
+            input:
+                queries_fa = CombineQueries.combined_fa,
+                ref_fa = primate_fas[j],
+                prefix = "~{prefix}.unresolved.~{primate_names[j]}",
+                docker = insertion_annotation_docker,
+                runtime_attr_override = runtime_attr_align_primate
+        }
+    }
+
+    call AnnotateUnresolvedAlignments {
+        input:
+            table = ConcatTsvs.concatenated_tsv,
+            contamination_paf = AlignContamination.paf,
+            primate_pafs = AlignPrimate.paf,
+            primate_names = primate_names,
+            prefix = "~{prefix}.insertion_origins",
+            docker = insertion_annotation_docker,
+            runtime_attr_override = runtime_attr_annotate_unresolved
+    }
+
     output {
-        File insertion_origins_tsv = ConcatTsvs.concatenated_tsv
+        File insertion_origins_tsv = AnnotateUnresolvedAlignments.annotated_tsv
+        File unresolved_realign_summary = AnnotateUnresolvedAlignments.summary_tsv
         Array[File] per_contig_workdirs = Stage4.workdir_tar
     }
 }
@@ -274,6 +329,10 @@ task RunStage {
         File genomic_superdups
         File t2t_genes
         File? rmsk_txt
+        File? giab_tr_bed
+        File? refseq_rna_fa
+        File? refseq_psl
+        File? refseq_genes
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
@@ -295,6 +354,14 @@ task RunStage {
         ln -s ~{t2t_genes} res/hs1.ncbiRefSeqCurated.txt.gz
         if [ -n "~{default="" rmsk_txt}" ]; then
             ln -s ~{default="" rmsk_txt} res/rmsk.txt.gz
+        fi
+        if [ -n "~{default="" giab_tr_bed}" ]; then
+            ln -s ~{default="" giab_tr_bed} res/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz
+        fi
+        if [ -n "~{default="" refseq_psl}" ]; then
+            ln -s ~{default="" refseq_rna_fa} res/hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz
+            ln -s ~{default="" refseq_psl} res/hg38.ncbiRefSeqPsl.txt.gz
+            ln -s ~{default="" refseq_genes} res/hg38.ncbiRefSeqCurated.txt.gz
         fi
         ln -s ~{ref_fa} res/ref.fa
         ln -s ~{ref_fai} res/ref.fa.fai
@@ -320,7 +387,8 @@ task RunStage {
             stage4)
                 bash $S stage4 -w work -c ~{contig} -i ~{default="" hg38_iterative} -j ~{default="" t2t_iterative} \
                     -f res/ref.fa -R res -t "$(nproc)"
-                cp work/output/~{contig}.final_annotation.tsv final_annotation.tsv ;;
+                cp work/output/~{contig}.final_annotation.tsv final_annotation.tsv
+                cp work/output/~{contig}.unresolved_queries.fa unresolved_queries.fa ;;
         esac
         if [ "~{stage}" == "prepare" ]; then
             cp work/output/~{contig}.inserted_sequences.fa inserted_sequences.fa
@@ -334,6 +402,7 @@ task RunStage {
         File? next_queries = "next_queries.fa"
         File? inserted_sequences = "inserted_sequences.fa"
         File? final_annotation = "final_annotation.tsv"
+        File? unresolved_queries = "unresolved_queries.fa"
     }
 
     RuntimeAttr default_attr = object {
@@ -525,6 +594,94 @@ task IterativeAlign {
         cpu_cores: 8,
         mem_gb: 32,
         disk_gb: 6 * ceil(size(ref_fa, "GB")) + 20,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
+    }
+}
+
+task CombineQueries {
+    input {
+        Array[File] fas
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        cat ~{sep=" " fas} > ~{prefix}.queries.fa
+    >>>
+
+    output {
+        File combined_fa = "~{prefix}.queries.fa"
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 2,
+        disk_gb: 2 * ceil(size(fas, "GB")) + 10,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
+    }
+}
+
+task AnnotateUnresolvedAlignments {
+    input {
+        File table
+        File contamination_paf
+        Array[File] primate_pafs
+        Array[String] primate_names
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        names=(~{sep=" " primate_names})
+        pafs=(~{sep=" " primate_pafs})
+        opt=()
+        for k in "${!names[@]}"; do
+            opt+=(--primate-paf "${names[$k]}=${pafs[$k]}")
+        done
+        python3 /opt/insertion_annotation/annotate_unresolved_alignments.py --table ~{table} \
+            --contamination-paf ~{contamination_paf} "${opt[@]}" \
+            --out ~{prefix}.tsv --summary ~{prefix}.unresolved_realign_summary.tsv
+    >>>
+
+    output {
+        File annotated_tsv = "~{prefix}.tsv"
+        File summary_tsv = "~{prefix}.unresolved_realign_summary.tsv"
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 8,
+        disk_gb: 3 * ceil(size(table, "GB")) + ceil(size(primate_pafs, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0

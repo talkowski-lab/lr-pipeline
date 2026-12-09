@@ -1,7 +1,10 @@
 #!/usr/bin/env Rscript
 # One final annotation per insertion, combining the stages (first match wins):
+#   poly-N (repeat class "poly-N" = inserted sequence mostly N, an assembly gap; its own final_group)
+#   processed pseudogene (--pseudogenes, optional; find_processed_pseudogenes.py): strong tier only (>= 2 exon-exon
+#   junctions of one gene and >= 50% of the insertion is that mRNA, site outside the gene); detail = gene, transcript,
+#   strand, exons spanned (junctions hit + 1), mRNA share of the insertion, transcript interval, poly-A tail
 #   repeat class (build_repeat_classes.py), unless "non-repeat (next stage)"
-#   (poly-N = inserted sequence mostly N, an assembly gap; its own final_group)
 #   duplication call (combine_dup_stage.R): tandem / inverted tandem / interspersed (where the caller placed the
 #   insertion point inside the unit is kept in the detail)
 #   CNV call (annotate_cnv.R): CNV_<copies>copy[_<locus>]
@@ -50,6 +53,8 @@ opt <- parse_args(OptionParser(
                 help = "Optional link_sd_insertions.py output; between-copy SD links are appended to the detail"),
     make_option("--last-step", dest = "last_step", default = NULL,
                 help = "Optional assemble_local_tandem.py output: tandem duplication / complex SV (CPX_SV) / chimeric (CPX_INS)"),
+    make_option("--pseudogenes", default = NULL,
+                help = "Optional find_processed_pseudogenes.py output; strong-tier rows are processed pseudogene insertions"),
     make_option("--out-prefix", dest = "out_prefix", help = "Output prefix")
   )
 ))
@@ -118,8 +123,19 @@ if (!is.null(opt$last_step)) {
                                    default = sprintf("pieces: %s; %.0f%% at %.1f%%; last step", genome_layout, 100 * genome_cov,
                                                      100 * genome_identity)))]
 }
-x <- Reduce(function(a, b) merge(a, b, by = "ID", all.x = TRUE), list(x, d, cn, nx, t2, cp, ld, nm, it, ls_))
+pg <- data.table(ID = character(), pg_call = character(), pg_detail = character())
+if (!is.null(opt$pseudogenes)) {
+  pg <- rd(opt$pseudogenes)[call == "processed pseudogene insertion" & tier == "strong"]
+  pg <- pg[order(ID, -n_junctions, -ins_cov)][!duplicated(ID)]
+  pg <- pg[, .(ID, pg_call = "processed pseudogene",
+               pg_detail = sprintf("%s (%s, %s strand): %d exons spanned (%d of %d junctions), %.0f%% of the insertion is mRNA, transcript bases %s of %d%s",
+                                   gene, transcript, strand, n_junctions + 1L, n_junctions, tx_junctions, 100 * ins_cov, tx_span,
+                                   tx_len, fifelse(polyA %in% c(TRUE, "True"), ", poly-A tail", "")))]
+}
+x <- Reduce(function(a, b) merge(a, b, by = "ID", all.x = TRUE), list(x, d, cn, nx, t2, cp, ld, nm, it, ls_, pg))
 x[, final_class := fcase(
+  repeat_class == "poly-N", repeat_class,
+  !is.na(pg_call), pg_call,
   repeat_class != "non-repeat (next stage)", repeat_class,
   !is.na(dup_call) & dup_call != "next stage", dup_call,
   !is.na(cnv_call) & cnv_call %like% "^CNV_", cnv_call,
@@ -132,6 +148,8 @@ x[, final_class := fcase(
   !is.na(next_call) & next_call %like% "IGL", paste0("unresolved; ", next_call),
   default = "unresolved")]
 x[, final_detail := fcase(
+  repeat_class == "poly-N", repeat_detail,
+  !is.na(pg_call), pg_detail,
   repeat_class != "non-repeat (next stage)", repeat_detail,
   !is.na(dup_call) & dup_call != "next stage", dup_detail,
   !is.na(cnv_call) & cnv_call %like% "^CNV_", cnv_detail,
@@ -146,6 +164,7 @@ x[, final_group := fcase(final_class %like% "^MEI |^VNTR in MEI|insertion into|i
                          final_class %in% c("STR", "VNTR", "STR_novel", "VNTR_novel", "other TR"), "STR / VNTR",
                          final_class %like% "^satellite", "satellite",
                          final_class == "poly-N", "poly-N",
+                         final_class == "processed pseudogene", "processed pseudogene",
                          final_class %like% "duplication|paralog", "duplication",
                          final_class %like% "^CNV_", "CNV",
                          final_class %in% c("CPX_INS", "CPX_SV"), "complex insertion / SV",

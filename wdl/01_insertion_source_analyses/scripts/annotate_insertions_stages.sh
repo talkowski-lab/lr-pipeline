@@ -23,11 +23,15 @@
 # resources_dir holds: REPEATS_hg38.bed.gz, variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz,
 # immune_loci.hg38.bed, known_cnv_loci.hg38.bed, hg38.cytoBand.txt, hg38.sd_reference.gd_blocks.bed,
 # hg38.sd_reference.loci.bed, hg38.sd_reference.copies.bed, hs1.ncbiRefSeqCurated.txt.gz, genomicSuperDups.txt.gz,
-# rmsk.txt.gz (UCSC hg38 RepeatMasker table; stage4 only)
+# rmsk.txt.gz (UCSC hg38 RepeatMasker table; stage4 only); optional: GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz (extra TR
+# intervals for uncatalogued tandem repeats), hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz + hg38.ncbiRefSeqPsl.txt.gz +
+# hg38.ncbiRefSeqCurated.txt.gz (processed-pseudogene check in stage1; all three needed)
+# stage4 also writes output/<c>.unresolved_queries.fa (inserted sequences of the unresolved and diverged-copy calls, for
+# the contamination / non-human primate alignments run after the contigs are combined).
 # Needs on PATH: python3 (pysam), Rscript (data.table, optparse), bcftools, minimap2 (stage4).
 set -euo pipefail
 
-usage() { sed -n '2,25p' "$0"; exit 1; }
+usage() { sed -n '2,31p' "$0"; exit 1; }
 [[ $# -lt 1 ]] && usage
 stage=$1; shift
 W=""; c=""; remap=""; vcf=""; info=""; ref=""; svan=""; svanh=""; minlen=50; paf=""; rm=""; R=""; t2t=""; sam=""; ih=""; it=""; th=2
@@ -55,6 +59,10 @@ link_resources() {
            hg38.sd_reference.copies.bed hs1.ncbiRefSeqCurated.txt.gz genomicSuperDups.txt.gz; do
     [[ -e $I/$f ]] || ln -s "$R/$f" "$I/$f"
   done
+  for f in GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz hg38.ncbiRefSeqPsl.txt.gz \
+           hg38.ncbiRefSeqCurated.txt.gz; do
+    [[ -e $I/$f || ! -e $R/$f ]] || ln -s "$R/$f" "$I/$f"
+  done
 }
 
 # final annotation with whatever stage outputs exist so far
@@ -68,6 +76,7 @@ final_build() {
   [[ -s $O/$c.low_identity.site_context.tsv ]] && opt+=(--site-context "$O/$c.low_identity.site_context.tsv")
   [[ -s $O/$c.sd_links.tsv ]] && opt+=(--sd-links "$O/$c.sd_links.tsv")
   [[ -s $O/$c.last_step_calls.tsv ]] && opt+=(--last-step "$O/$c.last_step_calls.tsv")
+  [[ -s $O/$c.processed_pseudogenes.tsv ]] && opt+=(--pseudogenes "$O/$c.processed_pseudogenes.tsv")
   Rscript scripts/build_final_annotation.R --classes $O/$c.repeat_classes.tsv --dups $O/$c.nonrepeat.dup_stage.tsv \
     --cnv $O/$c.cnv_calls.tsv --next $O/$c.next_stage.next_stage_calls.tsv --t2t "$t2tl" ${opt[@]+"${opt[@]}"} \
     --out-prefix $O/$c > /dev/null
@@ -132,6 +141,11 @@ stage1)
     --tiled $O/$c.tiled_pieces.tsv --pieces $O/$c.multi_piece.pieces.tsv --info $I/$c.V10.ins50.info.tsv.gz \
     --out $O/$c.insertion_annotations.tsv.gz > /dev/null
   bash scripts/run_classification_chain.sh -d . -c $c -r "$ref" -s $I/hg38.sd_reference.gd_blocks.bed -n
+  if [[ -e $I/hg38.ncbiRefSeqPsl.txt.gz ]]; then
+    python3 scripts/find_processed_pseudogenes.py --sequences $O/$c.inserted_sequences.fa \
+      --transcripts $I/hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz --psl $I/hg38.ncbiRefSeqPsl.txt.gz --genes $I/hg38.ncbiRefSeqCurated.txt.gz \
+      --out $O/$c.processed_pseudogenes.tsv --summary $O/$c.processed_pseudogenes.by_gene.tsv > /dev/null
+  fi
   final_build
   cp $I/$c.final_unresolved.ids.txt $I/$c.t2t_round2.ids.txt
   fasta_of $I/$c.t2t_round2.ids.txt $O/$c.t2t_queries.fa full
@@ -217,6 +231,9 @@ stage4)
   python3 scripts/annotate_mei_groups.py --table $O/$c.final_annotation.tsv --rmsk "$R/rmsk.txt.gz" \
     --out $O/$c.final_annotation.mei_groups.tsv > /dev/null
   mv $O/$c.final_annotation.mei_groups.tsv $O/$c.final_annotation.tsv
+  awk -F'\t' 'NR>1 && ($3=="unresolved" || $4=="diverged copy" || $4=="repeat region, diverged copy"){print $1}' \
+    $O/$c.final_annotation.tsv > $I/$c.unresolved_or_diverged.ids.txt
+  fasta_of $I/$c.unresolved_or_diverged.ids.txt $O/$c.unresolved_queries.fa insert
   echo "stage4 done: $(tail -n +2 $O/$c.final_annotation.tsv | wc -l) insertions, $(wc -l < $I/$c.final_unresolved.ids.txt) unresolved"
   ;;
 *) usage ;;

@@ -20,7 +20,12 @@
    Remaining sequences that are themselves tandem repeats (>= --min-self of k-mers recur within 100 bp, or >= --min-copies copies
      of a period at which >= --min-period-ident of bases equal the base one period later, for sequences <= 5 kb) are
      "tandem-repeat sequence, uncatalogued", typed STR / VNTR by that period (else the most common distance between
-     recurring 8-mers; STR <= --str-max bp).
+     recurring 8-mers; STR <= --str-max bp). Two rules then rescue some of these:
+     a catalog locus more than --site-pad and at most --near-max bp from POS whose motif the insertion carries
+       (motif coverage >= --min-motif-cov, or the consensus unit of the insertion at its period matches a locus motif
+       at >= --min-unit-ident, best rotation and strand) -> "<STR|VNTR> expansion (near catalog locus, <d> bp)"
+     POS within --site-pad of a --extra-tr-bed interval (e.g. GIAB AllTandemRepeats; no motifs)
+       -> "<STR|VNTR> expansion (GIAB TR region)"
 STR = longest motif <= --str-max bp, else VNTR. Python standard library + pysam.
 """
 import argparse
@@ -70,6 +75,48 @@ def motif_cov(seq, motifs):
     return sum(cov) / len(seq) if seq else 0.0
 
 
+def consensus(seq, p):
+    """Column-wise majority of the period-length pieces of seq."""
+    pieces = [seq[i:i + p] for i in range(0, len(seq) - p + 1, p)]
+    if not pieces:
+        return ""
+    return "".join(collections.Counter(x[j] for x in pieces).most_common(1)[0][0] for j in range(p))
+
+
+def unit_identity(unit, motif):
+    """Identity of unit to motif, best rotation and strand, the shorter repeated to the longer length when one length is
+    a multiple of the other (else 0)."""
+    if not unit or not motif:
+        return 0.0
+    a, b = len(unit), len(motif)
+    if a % b == 0:
+        ref = motif * (a // b)
+    elif b % a == 0:
+        unit, ref = unit * (b // a), motif
+    else:
+        return 0.0
+    best = 0.0
+    for u in (unit, rc(unit)):
+        for r in range(len(ref)):
+            v = u[r:] + u[:r]
+            best = max(best, sum(x == y for x, y in zip(v, ref)) / len(ref))
+    return best
+
+
+def load_intervals(path, chroms):
+    iv = collections.defaultdict(list)
+    with gzip.open(path, "rt") if path.endswith(".gz") else open(path) as f:
+        for line in f:
+            if line.startswith(("#", "track", "browser")) or not line.strip():
+                continue
+            c = line.split("\t")
+            if c[0] in chroms:
+                iv[c[0]].append((int(c[1]), int(c[2])))
+    for ch in iv:
+        iv[ch].sort()
+    return iv, {ch: [x[0] for x in iv[ch]] for ch in iv}
+
+
 def self_repeat(seq, k=12, win=100):
     last, rep = {}, 0
     n = len(seq) - k + 1
@@ -110,6 +157,35 @@ def period_identity(seq, max_period=200, max_len=5000, min_ident=0.8):
     return best
 
 
+def near_motif_or_extra(row, seq, chrom, pos, a, lst, st, ext, ext_st):
+    """Rescue an uncatalogued tandem repeat: same motif as a catalog locus <= near_max bp away, else a site in an extra TR
+    interval (+/- site_pad)."""
+    unit = consensus(seq.upper(), row["period"]) if row["period"] else ""
+    i = bisect.bisect_right(st, pos + a.near_max)
+    best = None
+    for s, e, tid, motifs in lst[max(0, i - 300):i]:
+        d = 0 if s <= pos <= e else (s - pos if pos < s else pos - e)
+        if not a.site_pad < d <= a.near_max:
+            continue
+        mc = motif_cov(seq, motifs)
+        ui = max((unit_identity(unit, m) for m in motifs if m), default=0.0)
+        if mc >= a.min_motif_cov or ui >= a.min_unit_ident:
+            key = (mc, ui, -d)
+            if best is None or key > best[0]:
+                best = (key, d, s, e, tid, motifs)
+    if best:
+        _, d, s, e, tid, motifs = best
+        ttype = "STR" if max(len(m) for m in motifs) <= a.str_max else "VNTR"
+        row.update(tr_id=tid, tr_interval=f"{chrom}:{s + 1}-{e}", tr_motifs=",".join(motifs), tr_type=ttype,
+                   motif_cov=round(best[0][0], 3), tr_stage=f"{ttype} expansion (near catalog locus, {d} bp)")
+        return
+    j = bisect.bisect_right(ext_st, pos + a.site_pad)
+    for s, e in ext[max(0, j - 50):j]:
+        if e >= pos - a.site_pad:
+            row.update(tr_interval=f"{chrom}:{s + 1}-{e}", tr_stage=f"{row['tr_type']} expansion (GIAB TR region)")
+            return
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--annotations", required=True,
@@ -134,6 +210,11 @@ def main():
     ap.add_argument("--min-ident", type=float, default=0.9, help="Min identity of the best alignment [0.9]")
     ap.add_argument("--local-bp", type=int, default=1000,
                     help="Best alignment within insertion length + this of the site = local [1000]")
+    ap.add_argument("--extra-tr-bed", help="Extra TR intervals without motifs (BED[.gz], e.g. GIAB AllTandemRepeats)")
+    ap.add_argument("--near-max", type=int, default=50,
+                    help="Max distance from POS to a catalog locus for the same-motif rule [50]")
+    ap.add_argument("--min-unit-ident", type=float, default=0.8,
+                    help="Consensus unit identity to a locus motif for the same-motif rule [0.8]")
     ap.add_argument("--min-self", type=float, default=0.5, help="Self-repeat fraction for an uncatalogued tandem repeat [0.5]")
     ap.add_argument("--min-copies", type=float, default=3,
                     help="Min copies of the period in the insertion for the period-identity rule (2 copies = tandem dup) [3]")
@@ -164,6 +245,7 @@ def main():
     for ch in tr:
         tr[ch].sort()
     starts = {ch: [x[0] for x in tr[ch]] for ch in tr}
+    extra, extra_starts = load_intervals(a.extra_tr_bed, chroms) if a.extra_tr_bed else ({}, {})
     best = {}
     with gzip.open(a.hit_repeats, "rt") as f:
         for r in csv.DictReader(f, delimiter="\t"):
@@ -244,6 +326,8 @@ def main():
                         row["tr_stage"] = "tandem-repeat sequence, uncatalogued" if is_tr else "not TR"
                         if row["tr_stage"] != "not TR":
                             row["tr_type"] = "STR" if 0 < row["period"] <= a.str_max else "VNTR"
+                            near_motif_or_extra(row, seq, chrom, pos, a, tr.get(chrom, []), starts.get(chrom, []),
+                                                extra.get(chrom, []), extra_starts.get(chrom, []))
             o.write("\t".join(str(row.get(c, "")) for c in cols) + "\n")
 
 
