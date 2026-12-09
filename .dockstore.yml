@@ -560,6 +560,16 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: ConcatBCFs
+    primaryDescriptorPath: /wdl/tools/ConcatBCFs.wdl
+    filters:
+      branches:
+        - main
+        - ym-glnexus-fix
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: LongReadCNVs
     primaryDescriptorPath: /wdl/tools/LongReadCNVs.wdl
     filters:
