@@ -13,12 +13,15 @@ repeat_class (first match wins):
                                                       and best-alignment source both lie in --sd-blocks (e.g. "LCR22A inserted
                                                       into LCR22D", or "LCR22D copy within LCR22D")
   MEI-family sequence without insertion hallmarks (annotate_mei_structure.py), by its local source
-  (locate_local_source.py, --te-local):
-    tandem duplication (in <family>)                  tandem / inverted duplication of the adjacent reference sequence
-    interspersed duplication (in <family>)            nearby duplication whose source interval is >= --min-src-te of a
-                                                      reference <family> element and covers >= --min-src-cov of the insertion
-                                                      (with --te-local-aln: the gapped alignment's aligned fraction is used,
-                                                      and its strand and identity are reported)
+  (locate_local_source.py, --te-local); the detail starts with the subfamily and how the element is truncated
+  (full-length / 5'-truncated / 3'-truncated / internal fragment):
+    <family> insertion into <family>                  tandem / inverted copy of the adjacent reference sequence (MEI
+                                                      sequence inserted into the same-family element it copies; the local
+                                                      copy is given in the detail)
+    MEI full-length / truncated <family>              nearby copy whose source interval is >= --min-src-te of a reference
+                                                      <family> element and covers >= --min-src-cov of the insertion (with
+                                                      --te-local-aln: the gapped alignment's aligned fraction is used, and
+                                                      its strand and identity are reported); the source is in the detail
     <family> insertion into <site family>             no real local source ("partly local"); the site is inside a reference
                                                       element (e.g. Alu into Alu); "<family> insertion, no local source"
                                                       when the site is not inside one
@@ -176,12 +179,13 @@ def main():
                       if al and al["identity"] else f", k-mer coverage {lc['local_cov']}")
                 site_fams = [x for x in m.get("site_in_ref", "").split(",") if x]
                 if lc["local_call"] in ("tandem duplication", "inverted duplication"):
-                    cls = f"tandem duplication (in {fam})"
-                    detail = f"{lc['local_call']} of {lc['local_source']} ({lc['local_strand']}{ev}); {note}"
+                    cls = f"{fam} insertion into {fam}"
+                    detail = f"{note}; local copy: {lc['local_call']} of {lc['local_source']} ({lc['local_strand']}{ev})"
                 elif (lc["local_call"] == "nearby duplication" and cov >= a.min_src_cov
                       and te_frac_of(lc["local_source"], fam) >= a.min_src_te):
-                    cls = f"interspersed duplication (in {fam})"
-                    detail = f"source {lc['local_source']} ({lc['local_strand']}{ev}), {lc['local_dist']} bp away; {note}"
+                    cls = f"MEI {'full-length' if m['completeness'] == 'full-length' else 'truncated'} {fam}"
+                    detail = (f"{note}; local copy: source {lc['local_source']} ({lc['local_strand']}{ev}), "
+                              f"{lc['local_dist']} bp away")
                 elif lc["local_call"] == "partly local":
                     tgt = fam if fam in site_fams else (site_fams[0] if site_fams else "")
                     cls = f"{fam} insertion into {tgt}" if tgt else f"{fam} insertion, no local source"

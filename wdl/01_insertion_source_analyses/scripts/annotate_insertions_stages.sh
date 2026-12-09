@@ -17,10 +17,13 @@
 #            -> BWA calls (incl. NUMT), output/<c>.iterative_queries.fa (still unresolved, no anchor)
 #   stage4   -i hg38_iterative_segments.tsv -j t2t_iterative_segments.tsv -f ref.fa -R resources_dir [-t threads]
 #            -> iterative-layout calls, T2T-only labels, repeat-region context, SD-family links, last step (local
-#               realignment to the site's SD copy, tandem duplication / CPX_SV / CPX_INS), output/<c>.final_annotation.tsv
+#               realignment to the site's SD copy, tandem duplication / CPX_SV / CPX_INS), then the MEI groups (MEI / MEI
+#               into MEI / duplication of ME, inserted and site element; annotate_mei_groups.py with rmsk.txt.gz),
+#               output/<c>.final_annotation.tsv
 # resources_dir holds: REPEATS_hg38.bed.gz, variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz,
 # immune_loci.hg38.bed, known_cnv_loci.hg38.bed, hg38.cytoBand.txt, hg38.sd_reference.gd_blocks.bed,
-# hg38.sd_reference.loci.bed, hg38.sd_reference.copies.bed, hs1.ncbiRefSeqCurated.txt.gz, genomicSuperDups.txt.gz
+# hg38.sd_reference.loci.bed, hg38.sd_reference.copies.bed, hs1.ncbiRefSeqCurated.txt.gz, genomicSuperDups.txt.gz,
+# rmsk.txt.gz (UCSC hg38 RepeatMasker table; stage4 only)
 # Needs on PATH: python3 (pysam), Rscript (data.table, optparse), bcftools, minimap2 (stage4).
 set -euo pipefail
 
@@ -211,6 +214,9 @@ stage4)
     --genome-segments $I/$c.unresolved.hg38.iterative_segments.tsv --loci $I/hg38.sd_reference.loci.bed \
     --out $O/$c.last_step_calls.tsv > /dev/null
   final_build
+  python3 scripts/annotate_mei_groups.py --table $O/$c.final_annotation.tsv --rmsk "$R/rmsk.txt.gz" \
+    --out $O/$c.final_annotation.mei_groups.tsv > /dev/null
+  mv $O/$c.final_annotation.mei_groups.tsv $O/$c.final_annotation.tsv
   echo "stage4 done: $(tail -n +2 $O/$c.final_annotation.tsv | wc -l) insertions, $(wc -l < $I/$c.final_unresolved.ids.txt) unresolved"
   ;;
 *) usage ;;

@@ -31,6 +31,7 @@ workflow AnnotateInsertionOrigins {
         File sd_copies_bed
         File genomic_superdups
         File t2t_genes
+        File rmsk_txt
 
         String insertion_annotation_docker
         String repeatmasker_docker
@@ -220,6 +221,7 @@ workflow AnnotateInsertionOrigins {
                 sd_copies_bed = sd_copies_bed,
                 genomic_superdups = genomic_superdups,
                 t2t_genes = t2t_genes,
+                rmsk_txt = rmsk_txt,
                 prefix = "~{prefix}.~{contigs[i]}.stage4",
                 docker = insertion_annotation_docker,
                 runtime_attr_override = runtime_attr_stage
@@ -271,6 +273,7 @@ task RunStage {
         File sd_copies_bed
         File genomic_superdups
         File t2t_genes
+        File? rmsk_txt
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
@@ -290,6 +293,9 @@ task RunStage {
         ln -s ~{sd_copies_bed} res/hg38.sd_reference.copies.bed
         ln -s ~{genomic_superdups} res/genomicSuperDups.txt.gz
         ln -s ~{t2t_genes} res/hs1.ncbiRefSeqCurated.txt.gz
+        if [ -n "~{default="" rmsk_txt}" ]; then
+            ln -s ~{default="" rmsk_txt} res/rmsk.txt.gz
+        fi
         ln -s ~{ref_fa} res/ref.fa
         ln -s ~{ref_fai} res/ref.fa.fai
         if [ -n "~{default="" workdir_tar}" ]; then
