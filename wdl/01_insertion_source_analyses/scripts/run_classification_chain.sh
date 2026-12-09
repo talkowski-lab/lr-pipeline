@@ -41,7 +41,7 @@ awk -F'\t' 'NR>1 && $5 == "tandem-repeat sequence, uncatalogued" {print $1}' $O/
 python3 scripts/locate_local_source.py --ids $I/$c.uncatalogued_tr.ids.txt --sequences $O/$c.inserted_sequences.fa --flanks $O/$c.insertion_flanks.tsv \
   --ref-fa "$ref" --annotations $O/$c.insertion_annotations.tsv.gz --out $O/$c.uncatalogued_tr.local_source.tsv
 
-python3 scripts/build_repeat_classes.py --mei-stage $O/$c.mei_stage.tsv --tr-stage $O/$c.tr_stage.tsv \
+python3 scripts/build_repeat_classes.py --mei-stage $O/$c.mei_stage.tsv --tr-stage $O/$c.tr_stage.tsv --sequences $O/$c.inserted_sequences.fa \
   --rm-out $O/repeatmasker_$c/$c.inserted_sequences.fa.out --sd-blocks "$sdb" \
   --te-local $O/$c.te_no_hallmark.local_source.tsv --te-local-aln $O/$c.te_no_hallmark.local_aln.tsv --repeats $I/REPEATS_hg38.bed.gz \
   --tr-novel-local $O/$c.uncatalogued_tr.local_source.tsv --out $O/$c.repeat_classes.tsv

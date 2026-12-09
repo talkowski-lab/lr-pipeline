@@ -8,6 +8,7 @@ GSATII, other satellite.
 repeat_class (first match wins):
   MEI full-length <family> / MEI truncated <family>   VCF MEIs (family from the VCF) and new MEI insertions (family from
                                                       RepeatMasker), split by completeness
+  poly-N                                               inserted sequence mostly N (classify_tr_insertions.py "poly-N")
   VNTR in MEI                                          VNTR variant within SVA, TR variant within L1
   segmental duplication paralog                        interspersed STR / VNTR (classify_tr_insertions.py) whose insertion site
                                                       and best-alignment source both lie in --sd-blocks (e.g. "LCR22A inserted
@@ -77,6 +78,7 @@ def main():
     ap.add_argument("--min-src-cov", type=float, default=0.9, help="Insertion fraction covered by the nearby source [0.9]")
     ap.add_argument("--tr-novel-local", default=None,
                     help="Optional locate_local_source.py output for the uncatalogued tandem repeats (evidence in the detail)")
+    ap.add_argument("--sequences", default=None, help="Optional inserted sequences FASTA (N count in the poly-N detail)")
     ap.add_argument("--min-sat-frac", type=float, default=0.5, help="Satellite fraction of the insertion [0.5]")
     ap.add_argument("--out", required=True, help="Output TSV")
     a = ap.parse_args()
@@ -128,6 +130,16 @@ def main():
             cov += max(0, min(e0, re_) - max(s0 - 1, rs))
         return min(1.0, cov / max(1, e0 - s0 + 1))
 
+    seq_n = {}
+    if a.sequences:
+        with open(a.sequences) as f:
+            cur = None
+            for line in f:
+                if line.startswith(">"):
+                    cur = line[1:].split()[0]
+                    seq_n[cur] = 0
+                elif cur:
+                    seq_n[cur] += line.upper().count("N")
     novel_loc = {r["ID"]: r for r in csv.DictReader(open(a.tr_novel_local), delimiter="\t")} if a.tr_novel_local else {}
     mei = {r["ID"]: r for r in csv.DictReader(open(a.mei_stage), delimiter="\t")}
     tr = {r["ID"]: r for r in csv.DictReader(open(a.tr_stage), delimiter="\t")}
@@ -155,6 +167,9 @@ def main():
                 detail += f"identity {m['te_identity']} to consensus"
                 if not ms.startswith("VCF"):
                     detail += " (not in VCF)"
+            elif st == "poly-N":
+                cls = "poly-N"
+                detail = f"inserted sequence {seq_n.get(iid, 0)} of {n} bp N"
             elif ms in ("VNTR variant within SVA", "TR variant within L1"):
                 cls, detail = "VNTR in MEI", ms
             elif blocks and st.startswith("interspersed") and t.get("best_hit"):

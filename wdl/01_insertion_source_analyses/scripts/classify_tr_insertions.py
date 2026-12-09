@@ -2,6 +2,7 @@
 """STR / VNTR stage of the insertion annotation (after MEIs).
 
 1. MEIs (ins_call starting with "MEI " in the annotation table, i.e. the VCF SUB_FAMILY calls) are excluded.
+   Inserted sequences that are >= --min-n-frac N (assembly gaps) are "poly-N" and are not tested further.
 2. Insertions whose site (POS +/- --site-pad) touches a TR catalog locus are compared with the local repeat: the
    fraction of the inserted sequence's k-mers found in the reference TR sequence (catalog interval +/- --tr-pad bp)
    = tr_containment, taking the best of the overlapping loci. Also reported: motif coverage = fraction of inserted bases
@@ -125,6 +126,7 @@ def main():
     ap.add_argument("--min-partial", type=float, default=0.2, help="Containment for 'partly matching' [0.2]")
     ap.add_argument("--min-motif-cov", type=float, default=0.8, help="Motif coverage for an STR/VNTR expansion [0.8]")
     ap.add_argument("--min-motif-partial", type=float, default=0.5, help="Motif coverage for 'partly matching' [0.5]")
+    ap.add_argument("--min-n-frac", type=float, default=0.5, help="N fraction for a poly-N insertion [0.5]")
     ap.add_argument("--str-max", type=int, default=6, help="Longest motif counted as STR [6]")
     ap.add_argument("--min-tr-frac", type=float, default=0.5,
                     help="Min TR fraction of the best alignment (outside catalog) [0.5]")
@@ -184,6 +186,8 @@ def main():
             row["period_identity"] = pi_id
             if call.startswith("MEI "):
                 row["tr_stage"] = "MEI (excluded)"
+            elif seq and seq.upper().count("N") / len(seq) >= a.min_n_frac:
+                row["tr_stage"] = "poly-N"
             else:
                 lst = tr.get(chrom, [])
                 i = bisect.bisect_right(starts.get(chrom, []), pos + a.site_pad)

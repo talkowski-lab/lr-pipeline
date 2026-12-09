@@ -1,6 +1,7 @@
 #!/usr/bin/env Rscript
 # One final annotation per insertion, combining the stages (first match wins):
 #   repeat class (build_repeat_classes.py), unless "non-repeat (next stage)"
+#   (poly-N = inserted sequence mostly N, an assembly gap; its own final_group)
 #   duplication call (combine_dup_stage.R): tandem / inverted tandem / interspersed (where the caller placed the
 #   insertion point inside the unit is kept in the detail)
 #   CNV call (annotate_cnv.R): CNV_<copies>copy[_<locus>]
@@ -144,6 +145,7 @@ x[, final_detail := fcase(
 x[, final_group := fcase(final_class %like% "^MEI |^VNTR in MEI|insertion into|insertion, no local|^MEI nested", "MEI",
                          final_class %in% c("STR", "VNTR", "STR_novel", "VNTR_novel", "other TR"), "STR / VNTR",
                          final_class %like% "^satellite", "satellite",
+                         final_class == "poly-N", "poly-N",
                          final_class %like% "duplication|paralog", "duplication",
                          final_class %like% "^CNV_", "CNV",
                          final_class %in% c("CPX_INS", "CPX_SV"), "complex insertion / SV",
