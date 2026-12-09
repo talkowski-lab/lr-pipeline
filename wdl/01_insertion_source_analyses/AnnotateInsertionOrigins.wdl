@@ -108,7 +108,7 @@ workflow AnnotateInsertionOrigins {
             input:
                 stage = "stage1",
                 contig = contigs[i],
-                workdir_tar = Prepare.workdir_tar,
+                previous_workdir_tar = Prepare.workdir_tar,
                 hg38_paf = AlignHg38.paf,
                 rm_out = RepeatMasker.rm_out,
                 ref_fa = ref_fa,
@@ -145,7 +145,7 @@ workflow AnnotateInsertionOrigins {
             input:
                 stage = "stage2",
                 contig = contigs[i],
-                workdir_tar = Stage1.workdir_tar,
+                previous_workdir_tar = Stage1.workdir_tar,
                 t2t_paf = AlignT2T.paf,
                 ref_fa = ref_fa,
                 ref_fai = ref_fai,
@@ -178,7 +178,7 @@ workflow AnnotateInsertionOrigins {
             input:
                 stage = "stage3",
                 contig = contigs[i],
-                workdir_tar = Stage2.workdir_tar,
+                previous_workdir_tar = Stage2.workdir_tar,
                 bwa_sam = BwaMem.sam,
                 ref_fa = ref_fa,
                 ref_fai = ref_fai,
@@ -221,7 +221,7 @@ workflow AnnotateInsertionOrigins {
             input:
                 stage = "stage4",
                 contig = contigs[i],
-                workdir_tar = Stage3.workdir_tar,
+                previous_workdir_tar = Stage3.workdir_tar,
                 hg38_iterative = IterativeHg38.segments_tsv,
                 t2t_iterative = IterativeT2T.segments_tsv,
                 ref_fa = ref_fa,
@@ -303,7 +303,7 @@ task RunStage {
     input {
         String stage
         String contig
-        File? workdir_tar
+        File? previous_workdir_tar
         File? remap_tsv
         File? vcf
         File? vcf_idx
@@ -365,8 +365,8 @@ task RunStage {
         fi
         ln -s ~{ref_fa} res/ref.fa
         ln -s ~{ref_fai} res/ref.fa.fai
-        if [ -n "~{default="" workdir_tar}" ]; then
-            tar -xzf ~{default="" workdir_tar} -C work
+        if [ -n "~{default="" previous_workdir_tar}" ]; then
+            tar -xzf ~{default="" previous_workdir_tar} -C work
         fi
 
         S=/opt/insertion_annotation/annotate_insertions_stages.sh
@@ -408,7 +408,7 @@ task RunStage {
     RuntimeAttr default_attr = object {
         cpu_cores: 2,
         mem_gb: 16,
-        disk_gb: 3 * ceil(size(ref_fa, "GB")) + 10 * ceil(size(select_all([workdir_tar, remap_tsv, vcf, hg38_paf]), "GB")) + 30,
+        disk_gb: 3 * ceil(size(ref_fa, "GB")) + 10 * ceil(size(select_all([previous_workdir_tar, remap_tsv, vcf, hg38_paf]), "GB")) + 30,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
