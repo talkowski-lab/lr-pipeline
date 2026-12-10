@@ -25,7 +25,8 @@
 #   family ("<origin copy> inserted into <site copy>", family, pair identity) is appended to the detail of any class
 #   last step (--last-step, optional; assemble_local_tandem.py): tandem duplication, CPX_SV (local pieces out of tandem
 #   order) or CPX_INS (chimeric: pieces from several places, origins listed)
-#   unresolved (with the immune-locus call from combine_next_stage.R when there is one)
+#   unresolved (with the immune-locus call from combine_next_stage.R when there is one, any locus: IGH, IGK, IGL,
+#   TRA/TRD, TRB, TRG, MHC, LRC; e.g. "unresolved; in MHC (sequence from MHC)"; final_group stays "unresolved")
 suppressPackageStartupMessages({
   library(optparse)
   library(data.table)
@@ -145,7 +146,7 @@ x[, final_class := fcase(
   !is.na(bwa_call), bwa_call,
   !is.na(it_call), it_call,
   !is.na(ls_call), ls_call,
-  !is.na(next_call) & next_call %like% "IGL", paste0("unresolved; ", next_call),
+  !is.na(next_call) & next_call %like% "(^|; )(in |sequence from )", paste0("unresolved; ", next_call),
   default = "unresolved")]
 x[, final_detail := fcase(
   repeat_class == "poly-N", repeat_detail,

@@ -37,6 +37,8 @@ workflow AnnotateInsertionOrigins {
         File refseq_psl
         File refseq_genes
         File contamination_fa
+        File? alt_contigs_fa
+        File? alt_locations_tsv
         Array[File] primate_fas
         Array[String] primate_names
 
@@ -237,6 +239,8 @@ workflow AnnotateInsertionOrigins {
                 genomic_superdups = genomic_superdups,
                 t2t_genes = t2t_genes,
                 rmsk_txt = rmsk_txt,
+                alt_contigs_fa = alt_contigs_fa,
+                alt_locations_tsv = alt_locations_tsv,
                 prefix = "~{prefix}.~{contigs[i]}.stage4",
                 docker = insertion_annotation_docker,
                 runtime_attr_override = runtime_attr_stage
@@ -333,6 +337,8 @@ task RunStage {
         File? refseq_rna_fa
         File? refseq_psl
         File? refseq_genes
+        File? alt_contigs_fa
+        File? alt_locations_tsv
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
@@ -362,6 +368,10 @@ task RunStage {
             ln -s ~{default="" refseq_rna_fa} res/hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz
             ln -s ~{default="" refseq_psl} res/hg38.ncbiRefSeqPsl.txt.gz
             ln -s ~{default="" refseq_genes} res/hg38.ncbiRefSeqCurated.txt.gz
+        fi
+        if [ -n "~{default="" alt_contigs_fa}" ] && [ -n "~{default="" alt_locations_tsv}" ]; then
+            ln -s ~{default="" alt_contigs_fa} res/hg38.alt_contigs.fa.gz
+            ln -s ~{default="" alt_locations_tsv} res/hg38.alt_locations.tsv
         fi
         ln -s ~{ref_fa} res/ref.fa
         ln -s ~{ref_fai} res/ref.fa.fai

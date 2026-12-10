@@ -19,19 +19,22 @@
 #            -> iterative-layout calls, T2T-only labels, repeat-region context, SD-family links, last step (local
 #               realignment to the site's SD copy, tandem duplication / CPX_SV / CPX_INS), then the MEI groups (MEI / MEI
 #               into MEI / duplication of ME, inserted and site element; annotate_mei_groups.py with rmsk.txt.gz),
+#               duplications split by an assembly gap (call_n_gap_dups.py), hg38 alt-haplotype sequence (optional),
 #               output/<c>.final_annotation.tsv
 # resources_dir holds: REPEATS_hg38.bed.gz, variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz,
 # immune_loci.hg38.bed, known_cnv_loci.hg38.bed, hg38.cytoBand.txt, hg38.sd_reference.gd_blocks.bed,
 # hg38.sd_reference.loci.bed, hg38.sd_reference.copies.bed, hs1.ncbiRefSeqCurated.txt.gz, genomicSuperDups.txt.gz,
 # rmsk.txt.gz (UCSC hg38 RepeatMasker table; stage4 only); optional: GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz (extra TR
 # intervals for uncatalogued tandem repeats), hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz + hg38.ncbiRefSeqPsl.txt.gz +
-# hg38.ncbiRefSeqCurated.txt.gz (processed-pseudogene check in stage1; all three needed)
+# hg38.ncbiRefSeqCurated.txt.gz (processed-pseudogene check in stage1; all three needed), hg38.alt_contigs.fa.gz +
+# hg38.alt_locations.tsv (stage4: unresolved insertions that are the sequence of an hg38 alt haplotype placed over the
+# site, call_alt_haplotype_insertions.py; both needed)
 # stage4 also writes output/<c>.unresolved_queries.fa (inserted sequences of the unresolved and diverged-copy calls, for
 # the contamination / non-human primate alignments run after the contigs are combined).
 # Needs on PATH: python3 (pysam), Rscript (data.table, optparse), bcftools, minimap2 (stage4).
 set -euo pipefail
 
-usage() { sed -n '2,31p' "$0"; exit 1; }
+usage() { sed -n '2,34p' "$0"; exit 1; }
 [[ $# -lt 1 ]] && usage
 stage=$1; shift
 W=""; c=""; remap=""; vcf=""; info=""; ref=""; svan=""; svanh=""; minlen=50; paf=""; rm=""; R=""; t2t=""; sam=""; ih=""; it=""; th=2
@@ -235,6 +238,28 @@ stage4)
   python3 scripts/call_n_gap_dups.py --table $O/$c.final_annotation.tsv --paf $I/$c.all.alignments.paf.gz \
     --sequences $O/$c.inserted_sequences.fa --out $O/$c.final_annotation.n_gap.tsv --calls $O/$c.n_gap_dups.tsv
   mv $O/$c.final_annotation.n_gap.tsv $O/$c.final_annotation.tsv
+  # sequence of another hg38 haplotype: unresolved insertions aligned to the hg38 alt contigs placed over the site
+  if [[ -s $R/hg38.alt_contigs.fa.gz && -s $R/hg38.alt_locations.tsv ]]; then
+    awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.alt_queries.ids.txt
+    fasta_of $I/$c.alt_queries.ids.txt $O/$c.alt_queries.fa insert
+    awk -v lo=$O/$c.alt_queries.long.fa -v sh=$O/$c.alt_queries.short.fa '
+      /^>/{if(n!="")print n"\n"s > (length(s)>500?lo:sh); n=$0; s=""; next} {s=s $0}
+      END{if(n!="")print n"\n"s > (length(s)>500?lo:sh)}' $O/$c.alt_queries.fa
+    : > $O/$c.alt_contigs.paf
+    if [[ -s $O/$c.alt_queries.long.fa ]]; then
+      minimap2 -c -x asm20 -N 50 --secondary=yes -t "$th" "$R/hg38.alt_contigs.fa.gz" $O/$c.alt_queries.long.fa \
+        >> $O/$c.alt_contigs.paf 2>/dev/null
+    fi
+    if [[ -s $O/$c.alt_queries.short.fa ]]; then
+      minimap2 -c -x sr -N 50 --secondary=yes -t "$th" "$R/hg38.alt_contigs.fa.gz" $O/$c.alt_queries.short.fa \
+        >> $O/$c.alt_contigs.paf 2>/dev/null
+    fi
+    python3 scripts/call_alt_haplotype_insertions.py --table $O/$c.final_annotation.tsv --paf $O/$c.alt_contigs.paf \
+      --primary-paf $I/$c.all.alignments.paf.gz --sequences $O/$c.alt_queries.fa --alt-locations $R/hg38.alt_locations.tsv \
+      --out $O/$c.final_annotation.alt.tsv --calls $O/$c.alt_haplotype_calls.tsv
+    mv $O/$c.final_annotation.alt.tsv $O/$c.final_annotation.tsv
+    gzip -f $O/$c.alt_contigs.paf
+  fi
   awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.final_unresolved.ids.txt
   awk -F'\t' 'NR>1 && ($3=="unresolved" || $4=="diverged copy" || $4=="repeat region, diverged copy"){print $1}' \
     $O/$c.final_annotation.tsv > $I/$c.unresolved_or_diverged.ids.txt
