@@ -231,9 +231,9 @@ stage4)
   python3 scripts/annotate_mei_groups.py --table $O/$c.final_annotation.tsv --rmsk "$R/rmsk.txt.gz" \
     --out $O/$c.final_annotation.mei_groups.tsv > /dev/null
   mv $O/$c.final_annotation.mei_groups.tsv $O/$c.final_annotation.tsv
-  # tandem duplications split by an assembly gap (N run): judged on the non-N bases
-  python3 scripts/call_n_gap_tandem_dups.py --table $O/$c.final_annotation.tsv --paf $I/$c.all.alignments.paf.gz \
-    --sequences $O/$c.inserted_sequences.fa --out $O/$c.final_annotation.n_gap.tsv --calls $O/$c.n_gap_tandem_dups.tsv
+  # duplications split by an assembly gap (N run): tandem or interspersed, judged on the non-N bases
+  python3 scripts/call_n_gap_dups.py --table $O/$c.final_annotation.tsv --paf $I/$c.all.alignments.paf.gz \
+    --sequences $O/$c.inserted_sequences.fa --out $O/$c.final_annotation.n_gap.tsv --calls $O/$c.n_gap_dups.tsv
   mv $O/$c.final_annotation.n_gap.tsv $O/$c.final_annotation.tsv
   awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.final_unresolved.ids.txt
   awk -F'\t' 'NR>1 && ($3=="unresolved" || $4=="diverged copy" || $4=="repeat region, diverged copy"){print $1}' \
