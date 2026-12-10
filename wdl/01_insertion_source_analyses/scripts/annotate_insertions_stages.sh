@@ -19,8 +19,8 @@
 #            -> iterative-layout calls, T2T-only labels, repeat-region context, SD-family links, last step (local
 #               realignment to the site's SD copy, tandem duplication / CPX_SV / CPX_INS), then the MEI groups (MEI / MEI
 #               into MEI / duplication of ME, inserted and site element; annotate_mei_groups.py with rmsk.txt.gz),
-#               duplications split by an assembly gap (call_n_gap_dups.py), hg38 alt-haplotype sequence (optional),
-#               output/<c>.final_annotation.tsv
+#               hg38 alt-haplotype sequence (optional), then piece chains of the still unresolved (N runs as spacers,
+#               any number of sources; resolve_piece_chains.py), output/<c>.final_annotation.tsv
 # resources_dir holds: REPEATS_hg38.bed.gz, variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz,
 # immune_loci.hg38.bed, known_cnv_loci.hg38.bed, hg38.cytoBand.txt, hg38.sd_reference.gd_blocks.bed,
 # hg38.sd_reference.loci.bed, hg38.sd_reference.copies.bed, hs1.ncbiRefSeqCurated.txt.gz, genomicSuperDups.txt.gz,
@@ -234,10 +234,6 @@ stage4)
   python3 scripts/annotate_mei_groups.py --table $O/$c.final_annotation.tsv --rmsk "$R/rmsk.txt.gz" \
     --out $O/$c.final_annotation.mei_groups.tsv > /dev/null
   mv $O/$c.final_annotation.mei_groups.tsv $O/$c.final_annotation.tsv
-  # duplications split by an assembly gap (N run): tandem or interspersed, judged on the non-N bases
-  python3 scripts/call_n_gap_dups.py --table $O/$c.final_annotation.tsv --paf $I/$c.all.alignments.paf.gz \
-    --sequences $O/$c.inserted_sequences.fa --out $O/$c.final_annotation.n_gap.tsv --calls $O/$c.n_gap_dups.tsv
-  mv $O/$c.final_annotation.n_gap.tsv $O/$c.final_annotation.tsv
   # sequence of another hg38 haplotype: unresolved insertions aligned to the hg38 alt contigs placed over the site
   if [[ -s $R/hg38.alt_contigs.fa.gz && -s $R/hg38.alt_locations.tsv ]]; then
     awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.alt_queries.ids.txt
@@ -260,6 +256,11 @@ stage4)
     mv $O/$c.final_annotation.alt.tsv $O/$c.final_annotation.tsv
     gzip -f $O/$c.alt_contigs.paf
   fi
+  # piece chains: the still-unresolved split at N runs (unknown-length spacers), pieces chained from the hg38
+  # alignments with any number of sources -> tandem / interspersed / complex duplication
+  python3 scripts/resolve_piece_chains.py --table $O/$c.final_annotation.tsv --paf $I/$c.all.alignments.paf.gz \
+    --sequences $O/$c.inserted_sequences.fa --out $O/$c.final_annotation.chains.tsv --calls $O/$c.piece_chain_calls.tsv
+  mv $O/$c.final_annotation.chains.tsv $O/$c.final_annotation.tsv
   awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.final_unresolved.ids.txt
   awk -F'\t' 'NR>1 && ($3=="unresolved" || $4=="diverged copy" || $4=="repeat region, diverged copy"){print $1}' \
     $O/$c.final_annotation.tsv > $I/$c.unresolved_or_diverged.ids.txt
