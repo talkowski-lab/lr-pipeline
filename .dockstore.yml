@@ -698,6 +698,17 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: LRKmer
+    primaryDescriptorPath: /wdl/tools/LRKmer.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: HiPhase
     primaryDescriptorPath: /wdl/tools/HiPhase.wdl
     filters:
