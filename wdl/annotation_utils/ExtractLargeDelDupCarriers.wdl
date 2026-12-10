@@ -95,7 +95,7 @@ task ExtractCarriers {
                 continue
             if atype == "del":
                 del_end = int(end) if end.isdigit() else int(pos) + abs(int(alen))
-            iv, svtype, sub = (chrom, int(pos) - 1, del_end), "DEL", "deletion"
+                iv, svtype, sub = (chrom, int(pos) - 1, del_end), "DEL", "deletion"
             elif atype == "dup":
                 m = coord.match(origin)
                 if not m:
