@@ -343,6 +343,17 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: ExtractLargeDelDupCarriers
+    primaryDescriptorPath: /wdl/annotation_utils/ExtractLargeDelDupCarriers.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: CreateBiallelicVcf
     primaryDescriptorPath: /wdl/annotation_utils/CreateBiallelicVcf.wdl
     filters:
