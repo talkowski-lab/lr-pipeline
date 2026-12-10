@@ -20,11 +20,14 @@ final_class becomes "<group> <family>" (e.g. "MEI into MEI Alu"); final_detail s
 previous detail. Inserted subfamily = first word of the old detail (largest RepeatMasker element; for nested Alus the
 youngest piece); truncation = full-length / 5'-truncated / 3'-truncated / internal (both ends) / nested.
 Output: the input columns plus mei_group, ins_family, ins_subfamily, ins_truncation, ins_identity, mei_flag,
-site_class, site_subfamily, site_element.
+site_class, site_subfamily, site_element; with --mei-stage also, for MEI-family rows, l1_start / l1_end (young L1:
+positions on the 6,031 bp L1HS, annotate_mei_structure.py), l1_5prime_inversion, l1_orfs (ORF0 / ORF1 / ORF2 intact,
+partial or absent) and sva_f1_mast2 (SVA_F1: MAST2 exon 1 span).
 """
 import argparse
 import bisect
 import collections
+import csv
 import gzip
 import re
 
@@ -66,8 +69,15 @@ def main():
     ap.add_argument("--rmsk", required=True, help="UCSC hg38 rmsk.txt.gz")
     ap.add_argument("--old-max-identity", type=float, default=0.90,
                     help="Old-subfamily calls below this identity to consensus leave the MEI group [0.90]")
+    ap.add_argument("--mei-stage", help="annotate_mei_structure.py output; adds the L1 / SVA_F1 structure columns")
     ap.add_argument("--out", required=True, help="Output table (gzip if .gz)")
     a = ap.parse_args()
+
+    mei = {}
+    if a.mei_stage:
+        with op(a.mei_stage, "r") as f:
+            mei = {r["ID"]: r for r in csv.DictReader(f, delimiter="\t")}
+    mcols = ["l1_start", "l1_end", "l1_5prime_inversion", "l1_orfs", "sva_f1_mast2"] if a.mei_stage else []
 
     rows = [line.rstrip("\n").split("\t") for line in op(a.table, "r")]
     head, rows = rows[0], rows[1:]
@@ -93,7 +103,7 @@ def main():
     n = collections.Counter()
     with op(a.out, "w") as o:
         o.write("\t".join(head + ["mei_group", "ins_family", "ins_subfamily", "ins_truncation", "ins_identity", "mei_flag",
-                                  "site_class", "site_subfamily", "site_element"]) + "\n")
+                                  "site_class", "site_subfamily", "site_element"] + mcols) + "\n")
         for r in rows:
             c, p = r[0].split("-")[:2]
             _, sc, ssub, sel = best.get((c, int(p)), (0, "no repeat", "", ""))
@@ -133,7 +143,13 @@ def main():
                 r[4] = f"{summ} | {det}"
                 extra = [grp, fam, sub, trunc, ident, flag]
                 n[grp] += 1
-            o.write("\t".join(r + extra + [sc, ssub, sel]) + "\n")
+            mx = [""] * len(mcols)
+            m = mei.get(r[0])
+            if mcols and m and extra[1] in ("L1", "SVA"):
+                young = bool(m["l1_orfs"])
+                mx = [m["cons_start"] if young else "", m["cons_end"] if young else "",
+                      m["l1_5prime_inversion"] if extra[1] == "L1" else "", m["l1_orfs"], m["sva_f1_mast2"]]
+            o.write("\t".join(r + extra + [sc, ssub, sel] + mx) + "\n")
     for k, v in sorted(n.items()):
         print(f"{k}\t{v}")
 

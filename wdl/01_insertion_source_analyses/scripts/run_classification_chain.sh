@@ -31,7 +31,7 @@ python3 scripts/classify_tr_insertions.py --annotations $O/$c.insertion_annotati
   --tr-catalog $tr_cat --ref-fa "$ref" --hit-repeats $O/$c.hit_repeats.tsv.gz ${extra_tr[@]+"${extra_tr[@]}"} --out $O/$c.tr_stage.tsv
 python3 scripts/annotate_mei_structure.py --rm-out $O/repeatmasker_$c/$c.inserted_sequences.fa.out --sequences $O/$c.inserted_sequences.fa \
   --flanks $O/$c.insertion_flanks.tsv --annotations $O/$c.insertion_annotations.tsv.gz --tr-stage $O/$c.tr_stage.tsv \
-  --repeats $I/REPEATS_hg38.bed.gz --out $O/$c.mei_stage.tsv
+  --repeats $I/REPEATS_hg38.bed.gz --ref-fa "$ref" --out $O/$c.mei_stage.tsv
 
 awk -F'\t' 'NR>1 && $6 ~ /without insertion hallmarks/ {print $1}' $O/$c.mei_stage.tsv > $I/$c.te_no_hallmark.ids.txt
 python3 scripts/locate_local_source.py --ids $I/$c.te_no_hallmark.ids.txt --sequences $O/$c.inserted_sequences.fa --flanks $O/$c.insertion_flanks.tsv \

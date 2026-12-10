@@ -25,6 +25,10 @@ Classes (first match wins):
   complex duplication       anything else (pieces from several places, inverted local pieces, out-of-order local
                             pieces); the detail lists the chain in insertion order and, when the local + strand pieces
                             alone read a tandem unit, that unit
+Repeat-only evidence is not used: with --mei-stage, an insertion whose dominant mobile-element family (Alu, L1, SVA,
+HERVK) covers >= --max-mei-frac of it is called only as a tandem duplication (copies of a mobile element elsewhere in
+hg38 are not a source), and an interspersed / complex chain whose pieces all have mapq 0 is not called (a local
+tandem copy is kept whatever its mapq).
 Relabelled calls get final_group "duplication"; other rows are copied unchanged.
 """
 import argparse
@@ -132,6 +136,9 @@ def main():
     ap.add_argument("--overlap", type=int, default=100, help="bp two chained pieces may share on the insertion [100]")
     ap.add_argument("--span-ratio", type=float, default=1.25,
                     help="max source span / insertion length for an interspersed duplication [1.25]")
+    ap.add_argument("--mei-stage", help="annotate_mei_structure.py output (te_family, te_frac); enables the MEI filter")
+    ap.add_argument("--max-mei-frac", type=float, default=0.5,
+                    help="MEI share of the insertion at or above which only tandem duplications are called [0.5]")
     ap.add_argument("--out", required=True, help="output table (same columns)")
     ap.add_argument("--calls", help="optional TSV of the relabelled calls")
     a = ap.parse_args()
@@ -141,6 +148,14 @@ def main():
         cols = rd.fieldnames
         rows = list(rd)
     cand = {r["ID"]: r for r in rows if r["final_group"] == "unresolved"}
+    mei_rich = set()
+    if a.mei_stage:
+        with opener(a.mei_stage) as f:
+            for r in csv.DictReader(f, delimiter="\t"):
+                if r["ID"] in cand and r["te_family"] in ("Alu", "L1", "SVA", "HERVK") and \
+                        float(r["te_frac"] or 0) >= a.max_mei_frac:
+                    mei_rich.add(r["ID"])
+    n_skip = defaultdict(int)
     seqs, cur = {}, None
     with opener(a.sequences) as f:
         for line in f:
@@ -227,6 +242,12 @@ def main():
 
         local = [h for h in chain if h["local"]]
         tu = tandem_unit(chain, pos, a.tol, open_start, open_end, len(s)) if len(local) == len(chain) else None
+        if not tu and vid in mei_rich:
+            n_skip["mobile-element sequence"] += 1
+            continue
+        if not tu and mq == 0:
+            n_skip["all pieces mapq 0"] += 1
+            continue
         if tu:
             us, ue, wraps = tu
             unit = ue - us
@@ -275,7 +296,8 @@ def main():
     for c in calls:
         n[c[4]] += 1
     print(f"{len(calls)} of {len(seqs)} unresolved insertions resolved as piece chains: "
-          + ", ".join(f"{k} {v}" for k, v in sorted(n.items())), file=sys.stderr)
+          + ", ".join(f"{k} {v}" for k, v in sorted(n.items()))
+          + "; not called: " + ", ".join(f"{k} {v}" for k, v in sorted(n_skip.items())), file=sys.stderr)
 
 
 if __name__ == "__main__":

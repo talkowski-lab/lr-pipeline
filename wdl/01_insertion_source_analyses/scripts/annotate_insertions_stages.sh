@@ -231,7 +231,7 @@ stage4)
     --genome-segments $I/$c.unresolved.hg38.iterative_segments.tsv --loci $I/hg38.sd_reference.loci.bed \
     --out $O/$c.last_step_calls.tsv > /dev/null
   final_build
-  python3 scripts/annotate_mei_groups.py --table $O/$c.final_annotation.tsv --rmsk "$R/rmsk.txt.gz" \
+  python3 scripts/annotate_mei_groups.py --table $O/$c.final_annotation.tsv --rmsk "$R/rmsk.txt.gz" --mei-stage $O/$c.mei_stage.tsv \
     --out $O/$c.final_annotation.mei_groups.tsv > /dev/null
   mv $O/$c.final_annotation.mei_groups.tsv $O/$c.final_annotation.tsv
   # sequence of another hg38 haplotype: unresolved insertions aligned to the hg38 alt contigs placed over the site
@@ -259,7 +259,8 @@ stage4)
   # piece chains: the still-unresolved split at N runs (unknown-length spacers), pieces chained from the hg38
   # alignments with any number of sources -> tandem / interspersed / complex duplication
   python3 scripts/resolve_piece_chains.py --table $O/$c.final_annotation.tsv --paf $I/$c.all.alignments.paf.gz \
-    --sequences $O/$c.inserted_sequences.fa --out $O/$c.final_annotation.chains.tsv --calls $O/$c.piece_chain_calls.tsv
+    --sequences $O/$c.inserted_sequences.fa --mei-stage $O/$c.mei_stage.tsv --out $O/$c.final_annotation.chains.tsv \
+    --calls $O/$c.piece_chain_calls.tsv
   mv $O/$c.final_annotation.chains.tsv $O/$c.final_annotation.tsv
   awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.final_unresolved.ids.txt
   awk -F'\t' 'NR>1 && ($3=="unresolved" || $4=="diverged copy" || $4=="repeat region, diverged copy"){print $1}' \
