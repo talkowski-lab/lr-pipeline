@@ -3,16 +3,32 @@
 
 1. MEIs (ins_call starting with "MEI " in the annotation table, i.e. the VCF SUB_FAMILY calls) are excluded.
    Inserted sequences that are >= --min-n-frac N (assembly gaps) are "poly-N" and are not tested further.
-2. Insertions whose site (POS +/- --site-pad) touches a TR catalog locus are compared with the local repeat: the
-   fraction of the inserted sequence's k-mers found in the reference TR sequence (catalog interval +/- --tr-pad bp)
-   = tr_containment, taking the best of the overlapping loci. Also reported: motif coverage = fraction of inserted bases
-   covered by exact copies of the locus motifs (any rotation, either strand).
-     tr_containment >= --min-contain or motif_cov >= --min-motif-cov -> "STR expansion" / "VNTR expansion" (longest motif)
-     tr_containment >= --min-partial or motif_cov >= --min-motif-partial
-        and the insertion is itself a tandem repeat (self_repeat >= --min-self) -> "<STR|VNTR> expansion (diverged units)"
-        otherwise                                                            -> "in TR, partly matching"
+2. Insertions whose site (POS +/- --site-pad) touches an interval of any TR catalog (--tr-catalog, e.g. TRExplorer, plus
+   every --catalog-bed, e.g. Vamos and GIAB) are compared with the local repeat. TR envelope = the touching intervals,
+   extended once by the intervals overlapping their union. Per inserted base, the first class that applies: tr
+   (covered by a --k k-mer, either strand, of the reference envelope +/- --tr-pad), unique (a --k-flank k-mer of the
+   reference within --flank bp outside the envelope), tr_nonref (a --k k-mer recurring in the insertion within --recur
+   bp: repeat units not in the reference), other; frac_tr_total = (tr + tr_nonref) / non-N bases. Also, over the
+   intervals with motifs: tr_containment = share of the insertion's k-mers in the interval +/- --tr-pad (best interval)
+   and motif coverage = share of inserted bases in tandem runs of its motifs (any rotation, either strand).
+   STR / VNTR: VNTR when the longest motif of the best-matching interval is > --str-max; also when that motif is short
+   but covers < --min-motif-partial of the insertion and the insertion's own period (most common distance between
+   recurring 8-mers) is > --str-max (long-unit arrays catalogued with a short motif), or, with no motif interval, when
+   that period is > --str-max. First match wins:
+     longest unique run >= --min-unique-bp                            -> "in TR, with local unique sequence" (left to the
+                                                                         duplication stages: a duplication of local
+                                                                         unique sequence together with the TR)
+     insertion > --max-tr-copy bp and not itself a tandem repeat of units <= --max-tr-copy bp (< --min-self of its
+        12-mers recur within --max-tr-copy bp)
+                                                                       -> "in TR, copy > <max-tr-copy> bp" (one copy of a
+                                                                         > 1 kb unit is a duplication; duplication stages)
+     frac_tr_total >= --expansion, tr_containment >= --min-contain or motif_cov >= --min-motif-cov
+                                                                       -> "STR expansion" / "VNTR expansion"
+     tr_containment >= --min-partial or motif_cov >= --min-motif-partial, and the insertion is itself a tandem repeat
+        (self_repeat >= --min-self)                                    -> "<STR|VNTR> expansion (diverged units)"
+     frac_tr_total >= --like                                           -> "STR-like" / "VNTR-like"
+     tr_containment >= --min-partial or motif_cov >= --min-motif-partial -> "in TR, partly matching"
      below: tandem-repeat insertion -> "in TR, different tandem repeat"; otherwise -> "in TR, non-repeat sequence"
-   (motif coverage rescues expansions whose units diverge from the reference copies, which lowers k-mer containment)
 3. Insertions outside the catalog: if their best-scoring alignment (annotate_hit_repeats.R) lands >= --min-tr-frac in
    a catalog STR/VNTR, covers >= --min-perc of the insertion at identity >= --min-ident, the insertion is
      "STR/VNTR copy, local" when that alignment is within --local-bp of the site (an expansion just outside the
@@ -157,6 +173,36 @@ def period_identity(seq, max_period=200, max_len=5000, min_ident=0.8):
     return best
 
 
+def base_classes(seq, tk, fk, k_tr, k_flank, recur):
+    """Per-base classes of seq: N, tr (k_tr-mer in tk), unique (k_flank-mer in fk), tr_nonref (k_tr-mer recurring within
+    recur bp), other. Returns (fractions of non-N bases, longest unique run)."""
+    n = len(seq)
+    trc, unc, rec = bytearray(n), bytearray(n), bytearray(n)
+    last = {}
+    for i in range(n - k_tr + 1):
+        w = seq[i:i + k_tr]
+        if "N" in w:
+            continue
+        if w in tk:
+            trc[i:i + k_tr] = b"\1" * k_tr
+        if w in last and i - last[w] <= recur:
+            rec[i:i + k_tr] = b"\1" * k_tr
+            rec[last[w]:last[w] + k_tr] = b"\1" * k_tr
+        last[w] = i
+    for i in range(n - k_flank + 1):
+        if seq[i:i + k_flank] in fk:
+            unc[i:i + k_flank] = b"\1" * k_flank
+    cnt = collections.Counter()
+    best = run = 0
+    for i in range(n):
+        c = "N" if seq[i] == "N" else "tr" if trc[i] else "unique" if unc[i] else "tr_nonref" if rec[i] else "other"
+        cnt[c] += 1
+        run = run + 1 if c == "unique" else 0
+        best = max(best, run)
+    m = max(1, n - cnt["N"])
+    return {c: cnt[c] / m for c in ("tr", "tr_nonref", "unique", "other")}, best
+
+
 def near_motif_or_extra(row, seq, chrom, pos, a, lst, st, ext, ext_st):
     """Rescue an uncatalogued tandem repeat: same motif as a catalog locus <= near_max bp away, else a site in an extra TR
     interval (+/- site_pad)."""
@@ -192,6 +238,17 @@ def main():
                     help="Per-insertion table from build_insertion_annotations.R (.tsv.gz)")
     ap.add_argument("--remap", required=True, help="Truvari remap TSV, no header (CHROM POS REF ALT ID ...)")
     ap.add_argument("--tr-catalog", required=True, help="TR catalog BED.gz (chrom start end ID=...;MOTIFS=...)")
+    ap.add_argument("--tr-catalog-label", default="TRExplorer", help="Name of --tr-catalog in the output [TRExplorer]")
+    ap.add_argument("--catalog-bed", action="append", default=[],
+                    help="label=BED[.gz] of another TR catalog used together with --tr-catalog (MOTIFS optional; repeatable)")
+    ap.add_argument("--flank", type=int, default=20000, help="Local reference outside the envelope for unique sequence [20000]")
+    ap.add_argument("--k-flank", type=int, default=21, help="k for unique flank sequence [21]")
+    ap.add_argument("--recur", type=int, default=200, help="Distance for recurring k-mers (non-reference units) [200]")
+    ap.add_argument("--min-unique-bp", type=int, default=200, help="Unique run for 'in TR, with local unique sequence' [200]")
+    ap.add_argument("--expansion", type=float, default=0.9, help="frac_tr_total for an STR/VNTR expansion [0.9]")
+    ap.add_argument("--like", type=float, default=0.5, help="frac_tr_total for STR-like / VNTR-like [0.5]")
+    ap.add_argument("--max-tr-copy", type=int, default=1000,
+                    help="Longer non-repetitive insertions at a TR are left to the duplication stages [1000]")
     ap.add_argument("--ref-fa", required=True, help="Reference FASTA with .fai")
     ap.add_argument("--hit-repeats", required=True, help="Per-hit table from annotate_hit_repeats.R (.tsv.gz)")
     ap.add_argument("--site-pad", type=int, default=10, help="Bases around POS that must touch a catalog locus [10]")
@@ -245,6 +302,30 @@ def main():
     for ch in tr:
         tr[ch].sort()
     starts = {ch: [x[0] for x in tr[ch]] for ch in tr}
+    # all catalogs together (label, interval, ID, motifs) for the site test
+    cat = collections.defaultdict(list)
+    for ch, lst in tr.items():
+        cat[ch] += [(s, e, a.tr_catalog_label, tid, [m for m in motifs if m]) for s, e, tid, motifs in lst]
+    for x in a.catalog_bed:
+        lab, path = x.split("=", 1)
+        with gzip.open(path, "rt") if path.endswith(".gz") else open(path) as f:
+            for line in f:
+                c = line.rstrip("\n").split("\t")
+                if c[0] not in chroms or len(c) < 3:
+                    continue
+                info = dict(y.split("=", 1) for y in c[3].split(";") if "=" in y) if len(c) > 3 else {}
+                motifs = [m for m in info.get("MOTIFS", "").split(",") if m]
+                cat[c[0]].append((int(c[1]), int(c[2]), lab, info.get("ID", f"{lab}:{c[1]}-{c[2]}"), motifs))
+    for ch in cat:
+        cat[ch].sort()
+    cat_starts = {ch: [x[0] for x in cat[ch]] for ch in cat}
+    cat_maxlen = {ch: max(x[1] - x[0] for x in cat[ch]) for ch in cat}
+
+    def touching(ch, s, e):
+        lst = cat.get(ch, [])
+        i = bisect.bisect_right(cat_starts.get(ch, []), e)
+        j = bisect.bisect_left(cat_starts.get(ch, []), s - cat_maxlen.get(ch, 0))
+        return [x for x in lst[j:i] if x[1] >= s]
     extra, extra_starts = load_intervals(a.extra_tr_bed, chroms) if a.extra_tr_bed else ({}, {})
     best = {}
     with gzip.open(a.hit_repeats, "rt") as f:
@@ -255,7 +336,8 @@ def main():
 
     cols = ["ID", "len", "remap_class", "ins_call", "tr_stage", "tr_id", "tr_interval", "tr_motifs", "tr_type",
             "tr_containment", "motif_cov", "self_repeat", "period", "period_identity", "best_hit", "best_hit_perc",
-            "best_hit_identity", "best_hit_tr_frac", "best_hit_dist"]
+            "best_hit_identity", "best_hit_tr_frac", "best_hit_dist", "catalogs", "frac_tr", "frac_tr_nonref",
+            "frac_unique", "frac_tr_total", "longest_unique_bp"]
     with open(a.out, "w") as o:
         o.write("\t".join(cols) + "\n")
         for iid, (chrom, pos, seq) in seqs.items():
@@ -271,31 +353,58 @@ def main():
             elif seq and seq.upper().count("N") / len(seq) >= a.min_n_frac:
                 row["tr_stage"] = "poly-N"
             else:
-                lst = tr.get(chrom, [])
-                i = bisect.bisect_right(starts.get(chrom, []), pos + a.site_pad)
-                hits = [x for x in lst[max(0, i - 200):i] if x[1] >= pos - a.site_pad]
-                cand = []
-                ks = set(kmers(seq, a.k))
-                for s, e, tid, motifs in hits:
-                    tseq = ref.fetch(chrom, max(0, s - a.tr_pad), e + a.tr_pad).upper()
+                hit = touching(chrom, pos - a.site_pad, pos + a.site_pad)
+                if hit:
+                    useq = seq.upper()
+                    es, ee = min(x[0] for x in hit), max(x[1] for x in hit)
+                    env = touching(chrom, es, ee)
+                    es, ee = min(es, min(x[0] for x in env)), max(ee, max(x[1] for x in env))
+                    clen = ref.get_reference_length(chrom)
+                    tseq = ref.fetch(chrom, max(0, es - a.tr_pad), min(clen, ee + a.tr_pad)).upper()
                     tk = set(kmers(tseq, a.k))
-                    cont = len(ks & tk) / len(ks) if ks else 0.0
-                    cand.append((cont, s, e, tid, motifs))
-                if cand:
-                    cont, s, e, tid, motifs = max(cand)
-                    ttype = "STR" if max(len(m) for m in motifs) <= a.str_max else "VNTR"
-                    row.update(tr_id=tid, tr_interval=f"{chrom}:{s + 1}-{e}", tr_motifs=",".join(motifs), tr_type=ttype,
-                               tr_containment=round(cont, 3), motif_cov=round(motif_cov(seq, motifs), 3))
-                    mc = row["motif_cov"]
-                    if cont >= a.min_contain or mc >= a.min_motif_cov:
+                    tk |= {rc(w) for w in tk}
+                    fk = set()
+                    for fl in (ref.fetch(chrom, max(0, es - a.tr_pad - a.flank), max(0, es - a.tr_pad)).upper(),
+                               ref.fetch(chrom, min(clen, ee + a.tr_pad), min(clen, ee + a.tr_pad + a.flank)).upper()):
+                        fk |= set(kmers(fl, a.k_flank))
+                    fk |= {rc(w) for w in fk}
+                    fr, uniq = base_classes(useq, tk, fk, a.k, a.k_flank, a.recur)
+                    tot = fr["tr"] + fr["tr_nonref"]
+                    cand = []
+                    ks = set(kmers(useq, a.k))
+                    for s, e, lab, tid, motifs in env:
+                        if not motifs:
+                            continue
+                        iseq = ref.fetch(chrom, max(0, s - a.tr_pad), e + a.tr_pad).upper()
+                        cont = len(ks & set(kmers(iseq, a.k))) / len(ks) if ks else 0.0
+                        cand.append((cont, motif_cov(useq, motifs), s, e, tid, motifs))
+                    cont, mc, s, e, tid, motifs = max(cand) if cand else (0.0, 0.0, es, ee, "", [])
+                    motif_len = max((len(m) for m in motifs), default=0)
+                    per = dominant_period(useq)
+                    if motif_len:
+                        long_unit = motif_len > a.str_max or (mc < a.min_motif_partial and per > a.str_max)
+                    else:
+                        long_unit = per > a.str_max
+                    ttype = "VNTR" if long_unit else "STR"
+                    row.update(tr_id=tid, tr_interval=f"{chrom}:{es + 1}-{ee}", tr_motifs=",".join(motifs), tr_type=ttype,
+                               tr_containment=round(cont, 3), motif_cov=round(mc, 3),
+                               catalogs=",".join(sorted({x[2] for x in env})), frac_tr=round(fr["tr"], 3),
+                               frac_tr_nonref=round(fr["tr_nonref"], 3), frac_unique=round(fr["unique"], 3),
+                               frac_tr_total=round(tot, 3), longest_unique_bp=uniq)
+                    partial = cont >= a.min_partial or mc >= a.min_motif_partial
+                    if uniq >= a.min_unique_bp:
+                        row["tr_stage"] = "in TR, with local unique sequence"
+                    elif len(useq) > a.max_tr_copy and self_repeat(useq, 12, a.max_tr_copy) < a.min_self:
+                        row["tr_stage"] = f"in TR, copy > {a.max_tr_copy} bp"
+                    elif tot >= a.expansion or cont >= a.min_contain or mc >= a.min_motif_cov:
                         row["tr_stage"] = f"{ttype} expansion"
-                    elif cont >= a.min_partial or mc >= a.min_motif_partial:
-                        # partly matching the local repeat; if the insertion is itself a tandem repeat, its units have
-                        # diverged from the reference copies
-                        if row["self_repeat"] >= a.min_self:
-                            row["tr_stage"] = f"{ttype} expansion (diverged units)"
-                        else:
-                            row["tr_stage"] = "in TR, partly matching"
+                    elif partial and row["self_repeat"] >= a.min_self:
+                        # partly matching the local repeat and itself a tandem repeat: units diverged from the reference
+                        row["tr_stage"] = f"{ttype} expansion (diverged units)"
+                    elif tot >= a.like:
+                        row["tr_stage"] = f"{ttype}-like"
+                    elif partial:
+                        row["tr_stage"] = "in TR, partly matching"
                     elif row["self_repeat"] >= a.min_self:
                         row["tr_stage"] = "in TR, different tandem repeat"
                     else:

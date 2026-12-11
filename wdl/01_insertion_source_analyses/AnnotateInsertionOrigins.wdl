@@ -127,6 +127,7 @@ workflow AnnotateInsertionOrigins {
                 genomic_superdups = genomic_superdups,
                 t2t_genes = t2t_genes,
                 giab_tr_bed = giab_tr_bed,
+                vamos_tr_bed = vamos_tr_bed,
                 refseq_rna_fa = refseq_rna_fa,
                 refseq_psl = refseq_psl,
                 refseq_genes = refseq_genes,

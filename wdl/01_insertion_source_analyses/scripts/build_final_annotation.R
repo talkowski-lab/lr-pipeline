@@ -161,8 +161,9 @@ x[, final_detail := fcase(
   !is.na(it_call), it_detail,
   !is.na(ls_call), ls_detail,
   default = NA_character_)]
-x[, final_group := fcase(final_class %like% "^MEI |^VNTR in MEI|insertion into|insertion, no local|^MEI nested", "MEI",
-                         final_class %in% c("STR", "VNTR", "STR_novel", "VNTR_novel", "other TR"), "STR / VNTR",
+x[, final_group := fcase(final_class %like% "^MEI |insertion into|insertion, no local|^MEI nested", "MEI",
+                         final_class %in% c("STR", "VNTR", "STR_novel", "VNTR_novel", "other TR", "STR-like", "VNTR-like",
+                                            "VNTR in MEI"), "STR / VNTR",
                          final_class %like% "^satellite", "satellite",
                          final_class == "poly-N", "poly-N",
                          final_class == "processed pseudogene", "processed pseudogene",

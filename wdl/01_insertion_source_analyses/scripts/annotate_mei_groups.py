@@ -6,7 +6,10 @@ Site element (every insertion): the smallest UCSC RepeatMasker (rmsk.txt) elemen
 Retroposon) / satellite (Satellite, centr, acro, telo) / simple repeat (Simple_repeat, Low_complexity) / other repeat
 (RNA, Unknown, ...) / no repeat; with site_subfamily (repName) and site_element (chrom:start-end, 1-based).
 
-MEI-family rows (final_group "MEI", except "VNTR in MEI"):
+"VNTR in MEI" rows (TR variants inside a reference SVA / L1; final_group "STR / VNTR"): final_detail starts with
+"TR variant within reference <site_subfamily> (<site_class>) <site_element>"; site_class / site_subfamily give the
+host element's family and subfamily.
+MEI-family rows (final_group "MEI"):
   duplication of ME   detail has "local copy: tandem/inverted duplication" (copy of the adjacent reference element)
   MEI into MEI        no local copy and the site element is of the inserted family
   MEI                 no local copy and the site element is not of the inserted family
@@ -108,6 +111,8 @@ def main():
             c, p = r[0].split("-")[:2]
             _, sc, ssub, sel = best.get((c, int(p)), (0, "no repeat", "", ""))
             extra = [""] * 6
+            if r[3] == "VNTR in MEI":
+                r[4] = f"TR variant within reference {ssub or 'element'} ({sc}) {sel}".rstrip() + f" | {r[4]}"
             if r[2] == "MEI" and r[3] != "VNTR in MEI":
                 cls, det = r[3], r[4]
                 fam = cls.split()[-1] if cls.startswith("MEI ") else cls.split()[0]

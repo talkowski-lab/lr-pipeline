@@ -33,6 +33,8 @@ repeat_class (first match wins):
   STR_novel / VNTR_novel                               uncatalogued tandem-repeat sequence ("_novel" = not in the current
                                                        TR catalog), typed by its period; local-source evidence in the detail
   MEI nested Alu                                       Alu chains / nested Alus (detail = RepeatMasker chain with orientation)
+  STR-like / VNTR-like                                 site in a catalog TR, 50-90% of the inserted bases TR units
+                                                       (classify_tr_insertions.py "STR-like" / "VNTR-like")
   other TR                                             in TR partly matching, in TR different tandem repeat
   non-repeat (next stage)                              not TR, in TR non-repeat sequence
 """
@@ -215,6 +217,10 @@ def main():
                 cls, detail = "VNTR", st
             elif ms == "Alu chain / nested Alus" or ms.endswith("without insertion hallmarks"):
                 cls, detail = "MEI nested Alu", m["rm_chain"]
+            elif st in ("STR-like", "VNTR-like"):
+                cls = st
+                detail = (f"{st}: {float(t.get('frac_tr_total') or 0):.0%} of the inserted bases are TR units "
+                          f"(catalog TR {t.get('tr_interval', '')}, {t.get('catalogs', '')})")
             elif st == "tandem-repeat sequence, uncatalogued":
                 cls = (t.get("tr_type") or "VNTR") + "_novel"
                 ev = novel_loc.get(iid, {}).get("local_call", "")

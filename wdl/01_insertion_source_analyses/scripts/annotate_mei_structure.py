@@ -380,7 +380,7 @@ def main():
             row["site_in_ref"] = ",".join(fams)
 
             tr = row["tr_stage"]
-            tr_exp = "expansion" in tr
+            tr_exp = "expansion" in tr or tr in ("STR-like", "VNTR-like")
             stage = ""
             if row["ins_call"].startswith("MEI "):
                 vf = row["ins_call"][4:]

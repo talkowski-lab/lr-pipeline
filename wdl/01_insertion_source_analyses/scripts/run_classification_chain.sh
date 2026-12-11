@@ -11,10 +11,11 @@
 # Expects in output/: <c>.insertion_annotations.tsv.gz, <c>.step3_hits(.annotated).tsv.gz, <c>.step3_decisions.tsv.gz,
 # <c>.hit_repeats.tsv.gz, <c>.inserted_sequences.fa, <c>.insertion_flanks.tsv, repeatmasker_<c>/<c>.inserted_sequences.fa.out;
 # in input/: <c>.<c>.remap_annotations.tsv, REPEATS_hg38.bed.gz, the TRExplorer catalog, LCR22_blocks.hg38.bed,
-# known_cnv_loci.hg38.bed, immune_loci.hg38.bed; optional GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz (extra TR intervals).
+# known_cnv_loci.hg38.bed, immune_loci.hg38.bed; optional GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz and
+# vamos_catalog.ori.v2.1.TRGT.bed.gz (TR catalogs used together with TRExplorer in the STR/VNTR stage).
 set -euo pipefail
 
-usage() { sed -n '2,15p' "$0"; exit 1; }
+usage() { sed -n '2,16p' "$0"; exit 1; }
 dir=""; c=""; ref=""; sdb=""; noplot=0
 while getopts "d:c:r:s:nh" o; do
   case "$o" in d) dir=$OPTARG ;; c) c=$OPTARG ;; r) ref=$OPTARG ;; s) sdb=$OPTARG ;; n) noplot=1 ;; *) usage ;; esac
@@ -25,7 +26,9 @@ ref=${ref:-input/hg38/$c.fa}
 sdb=${sdb:-input/LCR22_blocks.hg38.bed}
 O=output; I=input
 tr_cat=$I/variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz
-extra_tr=(); [[ -e $I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz ]] && extra_tr=(--extra-tr-bed $I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz)
+extra_tr=(); [[ -e $I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz ]] && extra_tr=(--extra-tr-bed $I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz
+  --catalog-bed GIAB=$I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz)
+[[ -e $I/vamos_catalog.ori.v2.1.TRGT.bed.gz ]] && extra_tr+=(--catalog-bed Vamos=$I/vamos_catalog.ori.v2.1.TRGT.bed.gz)
 
 python3 scripts/classify_tr_insertions.py --annotations $O/$c.insertion_annotations.tsv.gz --remap $I/$c.$c.remap_annotations.tsv \
   --tr-catalog $tr_cat --ref-fa "$ref" --hit-repeats $O/$c.hit_repeats.tsv.gz ${extra_tr[@]+"${extra_tr[@]}"} --out $O/$c.tr_stage.tsv

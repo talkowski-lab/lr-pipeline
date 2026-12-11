@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Relabel unresolved insertions at catalog tandem repeats (TRExplorer, Vamos, GIAB together) by base coverage.
+"""Relabel unresolved (and, with --groups, diverged-copy) insertions at catalog tandem repeats (TRExplorer, Vamos, GIAB
+together) by base coverage.
 
-Per unresolved insertion (N runs ignored in the fractions):
+Per tested insertion (final_group in --groups; N runs ignored in the fractions):
 1. TR envelope: catalog intervals from any --tr-bed touching POS +/- --site-pad, extended once by the intervals
    overlapping their union. No interval -> left unresolved.
 2. Per base, the first class that applies: tr (covered by a --k-tr k-mer, either strand, of the reference envelope
@@ -12,7 +13,7 @@ Per unresolved insertion (N runs ignored in the fractions):
      longest unique run >= --min-unique-bp     -> duplication / tandem duplication of unique sequence + TR
      frac_tr_total >= --expansion              -> STR / VNTR / STR or VNTR
      --like <= frac_tr_total < --expansion     -> STR / VNTR / STR-like or VNTR-like
-     otherwise                                 -> left unresolved
+     otherwise                                 -> left as it is
    frac_tr_total = (tr + tr_nonref) / non-N bases. VNTR when the insertion's own period (most common distance between
    recurring 8-mers, <= 500) or the longest catalog motif at the site is > --str-max, else STR.
 The detail gives the catalogs, envelope and base fractions. Other rows are copied unchanged.
@@ -53,6 +54,7 @@ def main():
     ap.add_argument("--sequences", required=True, help="FASTA of inserted sequences (headers = IDs chr-pos-INS-len)")
     ap.add_argument("--ref-fa", required=True, help="hg38 FASTA with .fai")
     ap.add_argument("--tr-bed", action="append", required=True, help="label=BED[.gz] of a TR catalog (repeatable)")
+    ap.add_argument("--groups", default="unresolved", help="final_group values tested, comma-separated [unresolved]")
     ap.add_argument("--site-pad", type=int, default=10, help="bases around POS that must touch a catalog interval [10]")
     ap.add_argument("--tr-pad", type=int, default=20, help="bases added to each side of the envelope [20]")
     ap.add_argument("--flank", type=int, default=20000, help="local reference outside the envelope for unique sequence [20000]")
@@ -72,7 +74,8 @@ def main():
         rd = csv.DictReader(f, delimiter="\t")
         cols = rd.fieldnames
         rows = list(rd)
-    cand = {r["ID"]: r for r in rows if r["final_group"] == "unresolved"}
+    groups = set(a.groups.split(","))
+    cand = {r["ID"]: r for r in rows if r["final_group"] in groups}
     seqs, cur = {}, None
     with opener(a.sequences) as f:
         for line in f:
@@ -175,11 +178,11 @@ def main():
         elif tot >= a.like:
             group, klass = "STR / VNTR", f"{kind}-like"
         else:
-            group, klass = "unresolved", "unresolved"
+            group, klass = None, None
         env = f"{chrom}:{es + 1}-{ee}"
-        calls.append([vid, n, ",".join(labs), env] + [f"{fr[c]:.3f}" for c in cats]
-                     + [f"{tot:.3f}", best, p, motif_len, group, klass])
-        if group == "unresolved":
+        calls.append([vid, n, cand[vid]["final_group"], ",".join(labs), env] + [f"{fr[c]:.3f}" for c in cats]
+                     + [f"{tot:.3f}", best, p, motif_len, group or "unchanged", klass or "unchanged"])
+        if group is None:
             continue
         detail = (f"catalog TR {env} ({','.join(labs)}); TR bases {tot:.0%} (reference units {fr['tr']:.0%}, "
                   f"non-reference units {fr['tr_nonref']:.0%}), local unique {fr['unique']:.0%} (longest run {best} bp), "
@@ -193,13 +196,13 @@ def main():
         w.writeheader()
         w.writerows(rows)
     with open(a.calls, "w") as o:
-        o.write("\t".join(["ID", "len", "catalogs", "envelope"] + [f"frac_{c}" for c in cats]
+        o.write("\t".join(["ID", "len", "prior_group", "catalogs", "envelope"] + [f"frac_{c}" for c in cats]
                           + ["frac_tr_total", "longest_unique_bp", "period", "catalog_motif_len", "final_group",
                              "final_class"]) + "\n")
         for c in calls:
             o.write("\t".join(map(str, c)) + "\n")
-    k = sum(1 for c in calls if c[-2] != "unresolved")
-    print(f"{k} of {len(seqs)} unresolved insertions relabelled at catalog TRs ({len(calls)} at a catalog TR)", file=sys.stderr)
+    k = sum(1 for c in calls if c[-2] != "unchanged")
+    print(f"{k} of {len(seqs)} tested insertions relabelled at catalog TRs ({len(calls)} at a catalog TR)", file=sys.stderr)
 
 
 if __name__ == "__main__":

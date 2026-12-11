@@ -264,14 +264,19 @@ stage4)
     --sequences $O/$c.inserted_sequences.fa --mei-stage $O/$c.mei_stage.tsv --out $O/$c.final_annotation.chains.tsv \
     --calls $O/$c.piece_chain_calls.tsv
   mv $O/$c.final_annotation.chains.tsv $O/$c.final_annotation.tsv
-  # catalog TRs: still-unresolved insertions at a TRExplorer / Vamos / GIAB interval, scored by base coverage of reference and
+  # catalog TRs (backstop of the stage1 test): still-unresolved and diverged-copy insertions at a TRExplorer / Vamos / GIAB interval, scored by base coverage of reference and
   # non-reference TR units -> STR / VNTR (expansion or -like) or a tandem duplication of unique sequence + TR
   trb=(--tr-bed TRExplorer=$I/variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz)
   [[ -e $I/vamos_catalog.ori.v2.1.TRGT.bed.gz ]] && trb+=(--tr-bed Vamos=$I/vamos_catalog.ori.v2.1.TRGT.bed.gz)
   [[ -e $I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz ]] && trb+=(--tr-bed GIAB=$I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz)
   python3 scripts/call_catalog_tr_insertions.py --table $O/$c.final_annotation.tsv --sequences $O/$c.inserted_sequences.fa \
-    --ref-fa "$ref" "${trb[@]}" --out $O/$c.final_annotation.catalog_tr.tsv --calls $O/$c.catalog_tr_calls.tsv
+    --ref-fa "$ref" "${trb[@]}" --groups "unresolved,diverged copy" --out $O/$c.final_annotation.catalog_tr.tsv \
+    --calls $O/$c.catalog_tr_calls.tsv
   mv $O/$c.final_annotation.catalog_tr.tsv $O/$c.final_annotation.tsv
+  # G / C blocks (>= 200 bp windows >= 85% G or C): flagged in the detail as possible assembly artifacts
+  python3 scripts/flag_gc_blocks.py --table $O/$c.final_annotation.tsv --sequences $O/$c.inserted_sequences.fa \
+    --out $O/$c.final_annotation.gc.tsv --calls $O/$c.gc_block_calls.tsv
+  mv $O/$c.final_annotation.gc.tsv $O/$c.final_annotation.tsv
   awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.final_unresolved.ids.txt
   awk -F'\t' 'NR>1 && ($3=="unresolved" || $4=="diverged copy" || $4=="repeat region, diverged copy"){print $1}' \
     $O/$c.final_annotation.tsv > $I/$c.unresolved_or_diverged.ids.txt
