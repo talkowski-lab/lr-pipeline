@@ -18,6 +18,7 @@ workflow AnnotateParaphase {
         Int? x_copy_number
         String clinvar_release
         Int vep_cache_version
+        Boolean vep_cache_merged = false
         String vep_executable = "vep"
 
         File rules
@@ -61,6 +62,7 @@ workflow AnnotateParaphase {
             prefix = prefix,
             clinvar_release = clinvar_release,
             vep_cache_version = vep_cache_version,
+            vep_cache_merged = vep_cache_merged,
             vep_executable = vep_executable,
             parser_script = parser_script,
             ref_fa = ref_fa,
@@ -98,6 +100,36 @@ workflow AnnotateParaphase {
         File vep_json = AnnotateParaphaseSites.vep_json
         File annotated_vcf = AnnotateParaphaseSites.annotated_vcf
         File annotated_vcf_idx = AnnotateParaphaseSites.annotated_vcf_idx
+    }
+
+    parameter_meta {
+        paraphase_json: "Required. The calling Paraphase workflow's output_json: sample.paraphase.json from v4.0.0."
+        paraphase_vcfs: "The calling workflow's paraphase_vcfs output: sample.paraphase_vcfs.tar.gz. Unpacked automatically. Omit only for JSON-only assessment."
+        region_vcfs: "Alternative to the tarball: individual region VCF files. Leave at [] when providing paraphase_vcfs."
+        region_names: "Region names matching region_vcfs in the same order, for example [smn1, pms2]. Leave at [] when using a tarball."
+        sample_id: "Required. Exactly the sample_id passed to the calling workflow/Paraphase -p; used to identify VCFs inside the tarball."
+        prefix: "Required. Basename for interpretation outputs, usually the same as sample_id. Letters, digits, dots, underscores and hyphens only."
+        paraphase_version: "Leave at 4.0.0. Declares the version that produced the inputs; does not run Paraphase. Other versions are not supported."
+        genome_build: "Leave at GRCh38. Must match Paraphase, the FASTA, VEP cache, and ClinVar. Other builds are not supported."
+        gene1only: "Required original-run metadata. Set false for the current calling WDL. True only if Paraphase was run with --gene1only; does not change existing calls."
+        targeted: "Required original-run metadata. Set false for the current calling WDL. True only if Paraphase was run with --targeted; does not change existing calls."
+        x_copy_number: "Optional integer 1 or 2: sample X-chromosome copy number, used for F8 event interpretation. Omit if unknown. Not the F8 repeat-family copy number."
+        clinvar_release: "Required provenance label identifying your ClinVar snapshot, typically its release date. Does not download or select a release."
+        vep_cache_version: "Required integer VEP cache release, for example 105 for a release-105 cache. Must match the VEP executable in the annotation container."
+        vep_cache_merged: "Set true when ref_vep_cache is a merged Ensembl+RefSeq cache (homo_sapiens_merged/<version>_GRCh38/, e.g. the gnomAD v105 merged tarball); adds --merged. Leave false for a standard Ensembl cache. The annotate step checks the archive layout and fails early on a mismatch. Rules match Ensembl transcripts only, so RefSeq rows are ignored."
+        vep_executable: "Leave at vep if it is on the annotation container's PATH; otherwise supply its absolute path inside that container."
+        rules: "Required File: config/paraphase/mendelian.v1.json from this repository. Defines supported gene-disease associations and prioritization rules. For Terra, upload and use its gs:// URI."
+        parser_script: "Required File: scripts/paraphase/annotate_paraphase.py from this repository. Use the revision matching this WDL. For Terra, upload and use its gs:// URI."
+        ref_fa: "Required uncompressed GRCh38 reference FASTA, matching the reference used for Paraphase. Reuse the calling workflow's ref_fa."
+        ref_fai: "Required FASTA index matching ref_fa. Reuse the calling workflow's ref_fai."
+        ref_vep_cache: "Required human GRCh38 VEP cache tar.gz: a standard Ensembl cache containing homo_sapiens/<version>_GRCh38/, or a merged cache containing homo_sapiens_merged/<version>_GRCh38/ with vep_cache_merged = true. RefSeq-only caches are not supported."
+        clinvar_vcf: "Required GRCh38 ClinVar BGZF VCF, split to biallelic records and left-normalized against ref_fa. Contig names must match. Required INFO: CLNSIG, CLNREVSTAT, CLNDN, CLNDISDB, ALLELEID. Prepare once as a shared resource."
+        clinvar_vcf_idx: "Required tabix .tbi index for clinvar_vcf. Must correspond to the normalized file, not the original downloaded VCF."
+        python_docker: "Required container image URI with python3 >=3.6. Runs preparation/reporting; no third-party Python packages required. Prefer an immutable image digest."
+        vep_bcftools_docker: "Required container image URI with python3 >=3.6, Ensembl VEP matching vep_cache_version, and bcftools supporting annotate --pair-logic exact. May also be used for python_docker."
+        runtime_attr_prepare: "Optional RuntimeAttr object for parsing/unpacking. Normally omit. Defaults: 1 CPU, 4 GiB RAM, input-sized disk, 10 GB boot disk, 2 preemptible tries, 0 retries."
+        runtime_attr_annotate: "Optional RuntimeAttr object for VEP/ClinVar annotation. Normally omit. Defaults: 1 CPU, 8 GiB RAM, resource-sized disk, 10 GB boot disk, 2 preemptible tries, 0 retries."
+        runtime_attr_report: "Optional RuntimeAttr object for interpretation/reporting. Normally omit. Defaults: 1 CPU, 4 GiB RAM, input-sized disk, 10 GB boot disk, 2 preemptible tries, 0 retries."
     }
 }
 
@@ -139,7 +171,14 @@ task PrepareParaphase {
     command <<<
         set -euo pipefail
 
-        python3 '~{parser_script}' prepare --request '~{request}'
+        # Cromwell's write_json keeps original (gs://) File paths; pass the
+        # localized paths on the command line (--path KEY PATH...).
+        python3 '~{parser_script}' prepare --request '~{request}' \
+            --path paraphase_json '~{paraphase_json}' \
+            ~{"--path paraphase_vcfs '" + paraphase_vcfs + "'"} \
+            --path region_vcfs ~{sep=" " region_vcfs} \
+            --path rules '~{rules}' \
+            --path ref_fai '~{ref_fai}'
     >>>
 
     output {
@@ -173,6 +212,7 @@ task AnnotateParaphaseSites {
         String prefix
         String clinvar_release
         Int vep_cache_version
+        Boolean vep_cache_merged
         String vep_executable
         File parser_script
         File ref_fa
@@ -190,6 +230,7 @@ task AnnotateParaphaseSites {
         prefix: prefix,
         clinvar_release: clinvar_release,
         vep_cache_version: vep_cache_version,
+        vep_cache_merged: vep_cache_merged,
         vep_executable: vep_executable,
         ref_fa: ref_fa,
         ref_fai: ref_fai,
@@ -201,7 +242,15 @@ task AnnotateParaphaseSites {
     command <<<
         set -euo pipefail
 
-        python3 '~{parser_script}' annotate --request '~{request}'
+        # Cromwell's write_json keeps original (gs://) File paths; pass the
+        # localized paths on the command line (--path KEY PATH...).
+        python3 '~{parser_script}' annotate --request '~{request}' \
+            --path sites_vcf '~{sites_vcf}' \
+            --path ref_fa '~{ref_fa}' \
+            --path ref_fai '~{ref_fai}' \
+            --path ref_vep_cache '~{ref_vep_cache}' \
+            --path clinvar_vcf '~{clinvar_vcf}' \
+            --path clinvar_vcf_idx '~{clinvar_vcf_idx}'
     >>>
 
     output {
@@ -258,7 +307,14 @@ task ReportParaphase {
     command <<<
         set -euo pipefail
 
-        python3 '~{parser_script}' report --request '~{request}'
+        # Cromwell's write_json keeps original (gs://) File paths; pass the
+        # localized paths on the command line (--path KEY PATH...).
+        python3 '~{parser_script}' report --request '~{request}' \
+            --path prepared '~{prepared}' \
+            --path annotated_vcf '~{annotated_vcf}' \
+            --path vep_json '~{vep_json}' \
+            --path resources '~{resources}' \
+            --path rules '~{rules}'
     >>>
 
     output {

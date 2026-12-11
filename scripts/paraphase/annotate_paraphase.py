@@ -234,6 +234,7 @@ def prepare(request):
                 "vcf_haplotypes": [],
                 "calls": [],
                 "no_calls": [],
+                "no_call_sites": [],
                 "vcf_alleles": [],
             }
         )
@@ -260,30 +261,40 @@ def prepare(request):
                 call["vcf_alleles"] = alleles
             formats = fields[8].split(":") if len(fields) > 8 else []
             alts = fields[4].split(",")
+
+            def add_site(alt):
+                key = variant_id(fields[0], fields[1], fields[3], alt)
+                payload["sites"][key] = {
+                    "id": key,
+                    "chrom": fields[0],
+                    "pos": int(fields[1]),
+                    "ref": fields[3],
+                    "alt": alt,
+                    "small_variant": bool(
+                        re.fullmatch("[ACGTN]+", alt)
+                        and re.fullmatch("[ACGTN]+", fields[3])
+                    ),
+                }
+                return key
+
             for hap, value in zip(header[9:], fields[9:]):
                 data = dict(zip(formats, value.split(":")))
                 gt = data.get("GT", ".")
                 if gt == ".":
+                    # Record where the copy is blank and which alleles it could
+                    # carry there, so Report can tell a blank at a qualifying
+                    # site from routine blanks (mostly homopolymer indels).
                     call["no_calls"].append(hap)
+                    call["no_call_sites"].append(
+                        {"haplotype": hap, "ids": [add_site(a) for a in alts if a != "."]}
+                    )
                     continue
                 if not gt.isdigit() or int(gt) > len(alts):
                     raise ValueError(f"Expected haploid GT in {region}: {gt}")
                 if int(gt) == 0:
                     continue
                 alt = alts[int(gt) - 1]
-                key = variant_id(fields[0], fields[1], fields[3], alt)
-                site = {
-                    "id": key,
-                    "chrom": fields[0],
-                    "pos": int(fields[1]),
-                    "ref": fields[3],
-                    "alt": alt,
-                }
-                site["small_variant"] = bool(
-                    re.fullmatch("[ACGTN]+", alt)
-                    and re.fullmatch("[ACGTN]+", fields[3])
-                )
-                payload["sites"][key] = site
+                key = add_site(alt)
                 dp = int(data["DP"]) if data.get("DP", ".").isdigit() else None
                 ad = data.get("AD", ".").split(",")
                 support = (
@@ -397,7 +408,7 @@ def annotate(request):
     Path("clinvar.vcf.gz").symlink_to(Path(request["clinvar_vcf"]).resolve())
     Path("clinvar.vcf.gz.tbi").symlink_to(Path(request["clinvar_vcf_idx"]).resolve())
     cv_header = subprocess.check_output(
-        ["bcftools", "view", "-h", "clinvar.vcf.gz"], text=True
+        ["bcftools", "view", "-h", "clinvar.vcf.gz"], universal_newlines=True
     )
     cv_contigs = set(re.findall(r"##contig=<ID=([^,>]+)", cv_header))
     input_contigs = {r[0] for _, r in vcf_rows(request["sites_vcf"]) if r}
@@ -456,8 +467,18 @@ def annotate(request):
                 archive.extractall(root, filter="data")
             else:
                 archive.extractall(root)
-        run(
-            [
+        # VEP reads <species>/<version>_GRCh38 under --dir_cache; a merged
+        # (Ensembl + RefSeq) cache lives under homo_sapiens_merged and needs
+        # --merged. Check the layout here so a mismatch fails clearly.
+        merged = bool(request.get("vep_cache_merged", False))
+        species = "homo_sapiens_merged" if merged else "homo_sapiens"
+        layout = f"{species}/{request['vep_cache_version']}_GRCh38"
+        if not (Path("cache") / layout).is_dir():
+            raise ValueError(
+                f"VEP cache archive lacks {layout}; check vep_cache_merged and "
+                "vep_cache_version against the archive"
+            )
+        vep_args = [
                 request["vep_executable"],
                 "--input_file",
                 annotated,
@@ -480,8 +501,10 @@ def annotate(request):
                 "--hgvs",
                 "--no_stats",
                 "--force_overwrite",
-            ]
-        )
+        ]
+        if merged:
+            vep_args.append("--merged")
+        run(vep_args)
     else:
         Path(vep_output).write_text("")
     write_json(
@@ -492,10 +515,11 @@ def annotate(request):
                 "biallelic, left-normalized GRCh38; matching contig names; tabix index"
             ),
             "vep_cache_version": request["vep_cache_version"],
+            "vep_cache_merged": bool(request.get("vep_cache_merged", False)),
             "container": request.get("container"),
             "vep_executable": request["vep_executable"],
             "bcftools_version": subprocess.check_output(
-                ["bcftools", "--version"], text=True
+                ["bcftools", "--version"], universal_newlines=True
             ),
             "resource_sha256": {
                 k: digest(request[k])
@@ -622,15 +646,27 @@ def sequence_result(call, rule, rules, annotated):
         )
     assigned = [r for r in rows if r["assigned_gene"]]
     affected = {r["haplotype"] for r in assigned}
-    # Flag overlapping/nearby changes instead of declaring independent effects.
-    for hap in affected:
-        positions = sorted(
-            int(annotated[r["id"]]["normalized_variant"].split(":")[1])
-            for r in call["calls"]
-            if r["haplotype"] == hap and r["id"] in annotated
-        )
-        if any(b - a <= 10 for a, b in zip(positions, positions[1:])):
-            warnings.append("nearby_variants_require_combined_effect_review")
+    # Flag changes overlapping or within 10 bp of a qualifying variant on the
+    # same copy instead of declaring independent effects. Compare REF spans,
+    # not POS alone, so a long deletion starting upstream still counts. Pairs
+    # elsewhere on the copy are ignored: real copies carry dozens of variants.
+    def ref_span(variant_id):
+        _, pos, ref, _ = annotated[variant_id]["normalized_variant"].split(":", 3)
+        return int(pos), int(pos) + len(ref) - 1
+
+    for r in assigned:
+        if r["id"] not in annotated:
+            continue
+        start, end = ref_span(r["id"])
+        for other in call["calls"]:
+            if (
+                other["haplotype"] == r["haplotype"]
+                and other["id"] != r["id"]
+                and other["id"] in annotated
+            ):
+                o_start, o_end = ref_span(other["id"])
+                if max(o_start - end, start - o_end, 0) <= 10:
+                    warnings.append("nearby_variants_require_combined_effect_review")
     if any(not r["quality_pass"] for r in assigned):
         warnings.append("low_quality_variant")
     if any(r["evidence"] != "clinvar_plp" for r in assigned):
@@ -681,14 +717,31 @@ def sequence_result(call, rule, rules, annotated):
                 "qualifying_copies_in_cis" if same_chromosome else "phase_unresolved"
             )
         else:
+            # Carrier policy: a lone recessive allele is never flagged for its own
+            # evidence (ClinVar, novel pLoF, quality, nearby changes); these genes
+            # are not assessable elsewhere, so only a possibly hidden second hit
+            # counts: an unclear copy structure, a copy not spanning the gene, or
+            # a copy left blank (".") at a site where a qualifying allele exists.
+            def blank_at_qualifying_site(hap):
+                return any(
+                    blank["haplotype"] == hap
+                    and any(
+                        evidence(annotated.get(i, {}), rule, rules)["evidence"]
+                        != "none"
+                        for i in blank["ids"]
+                    )
+                    for blank in call["no_call_sites"]
+                )
+
             status, reason = "not_prioritized", "single_recessive_allele"
             other = set(copies) - affected
+            structure_warnings = {"copy_number_or_vcf_mismatch", "copy_number_unresolved"}
             if (
-                warnings
+                structure_warnings & set(warnings)
                 or not other
                 or any(
                     boundary_state(call, h, rule) != "full_span"
-                    or h in call["no_calls"]
+                    or blank_at_qualifying_site(h)
                     for h in other
                 )
             ):
@@ -788,6 +841,8 @@ def report(request):
     if request.get("x_copy_number") not in (None, 1, 2):
         raise ValueError("x_copy_number must be 1, 2, or omitted")
     payload = read_json(request["prepared"])
+    if any("no_call_sites" not in c for c in payload["regions"].values()):
+        raise ValueError("Prepared file lacks no_call_sites; re-run prepare")
     if digest(request["rules"]) != payload["provenance"]["rules_sha256"]:
         raise ValueError("Rules changed between prepare and report")
     annotated = annotations(
@@ -948,6 +1003,61 @@ def report(request):
     )
 
 
+URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def apply_paths(request, overrides):
+    """Point request file entries at the paths the task actually sees.
+
+    Cromwell's write_json writes each File as its original location (e.g. a
+    gs:// URI), not the localized copy; only command-line interpolation gives
+    the local path. Each override is [KEY, PATH, ...]: a scalar entry takes
+    exactly one PATH; a list (or region-keyed dict) entry takes one PATH per
+    element, in order, and an empty one takes none. Basenames must match so a
+    mix-up fails instead of reading the wrong file. Afterwards no request
+    value may still be a URI.
+    """
+    request = dict(request)
+    for key, *paths in overrides or []:
+        if key not in request:
+            raise ValueError(f"--path {key}: not a request field")
+        old = request[key]
+        if isinstance(old, dict):
+            olds = list(old.values())
+        elif isinstance(old, list):
+            olds = old
+        else:
+            olds = [old]
+        if old is None or len(olds) != len(paths):
+            raise ValueError(
+                f"--path {key}: {len(paths)} path(s) for "
+                f"{0 if old is None else len(olds)} request value(s)"
+            )
+        for before, after in zip(olds, paths):
+            if PurePosixPath(unquote(str(before))).name != PurePosixPath(after).name:
+                raise ValueError(f"--path {key}: {after} does not match {before}")
+        if isinstance(old, dict):
+            request[key] = dict(zip(old, paths))
+        elif isinstance(old, list):
+            request[key] = list(paths)
+        else:
+            request[key] = paths[0]
+    for key, value in request.items():
+        if isinstance(value, dict):
+            items = list(value.values())
+        elif isinstance(value, list):
+            items = value
+        else:
+            items = [value]
+        for item in items:
+            if isinstance(item, str) and URI_SCHEME.match(item):
+                raise ValueError(
+                    f"Request field {key} is a remote URI ({item}); pass the "
+                    "localized path with --path"
+                )
+    return request
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -958,12 +1068,20 @@ def main():
         required=True,
         help="JSON request file (rules file for validate-rules)",
     )
+    parser.add_argument(
+        "--path",
+        nargs="+",
+        action="append",
+        metavar=("KEY", "PATH"),
+        help="Replace request file KEY with local PATH(s); repeatable. "
+        "Needed on Cromwell, whose write_json keeps gs:// paths.",
+    )
     args = parser.parse_args()
     if args.stage == "validate-rules":
         load_rules(args.request)
     else:
         {"prepare": prepare, "annotate": annotate, "report": report}[args.stage](
-            read_json(args.request)
+            apply_paths(read_json(args.request), args.path)
         )
 
 
