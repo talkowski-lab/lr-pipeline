@@ -380,7 +380,7 @@ def main():
                         cand.append((cont, motif_cov(useq, motifs), s, e, tid, motifs))
                     cont, mc, s, e, tid, motifs = max(cand) if cand else (0.0, 0.0, es, ee, "", [])
                     motif_len = max((len(m) for m in motifs), default=0)
-                    per = dominant_period(useq)
+                    per = dominant_period(useq, 8, a.max_tr_copy)
                     if motif_len:
                         long_unit = motif_len > a.str_max or (mc < a.min_motif_partial and per > a.str_max)
                     else:
