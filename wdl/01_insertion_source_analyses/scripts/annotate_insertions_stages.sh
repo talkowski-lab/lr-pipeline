@@ -19,14 +19,16 @@
 #            -> iterative-layout calls, T2T-only labels, repeat-region context, SD-family links, last step (local
 #               realignment to the site's SD copy, tandem duplication / CPX_SV / CPX_INS), then the MEI groups (MEI / MEI
 #               into MEI / duplication of ME, inserted and site element; annotate_mei_groups.py with rmsk.txt.gz),
+#               catalog TRs of the unresolved (TRExplorer + Vamos + GIAB, base coverage; call_catalog_tr_insertions.py),
 #               hg38 alt-haplotype sequence (optional), then piece chains of the still unresolved (N runs as spacers,
 #               any number of sources; resolve_piece_chains.py), output/<c>.final_annotation.tsv
 # resources_dir holds: REPEATS_hg38.bed.gz, variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz,
 # immune_loci.hg38.bed, known_cnv_loci.hg38.bed, hg38.cytoBand.txt, hg38.sd_reference.gd_blocks.bed,
 # hg38.sd_reference.loci.bed, hg38.sd_reference.copies.bed, hs1.ncbiRefSeqCurated.txt.gz, genomicSuperDups.txt.gz,
 # rmsk.txt.gz (UCSC hg38 RepeatMasker table; stage4 only); optional: GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz (extra TR
-# intervals for uncatalogued tandem repeats), hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz + hg38.ncbiRefSeqPsl.txt.gz +
-# hg38.ncbiRefSeqCurated.txt.gz (processed-pseudogene check in stage1; all three needed), hg38.alt_contigs.fa.gz +
+# intervals for uncatalogued tandem repeats), vamos_catalog.ori.v2.1.TRGT.bed.gz (Vamos TR catalog; stage4 catalog-TR
+# rule), hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz + hg38.ncbiRefSeqPsl.txt.gz + hg38.ncbiRefSeqCurated.txt.gz
+# (processed-pseudogene check in stage1; all three needed), hg38.alt_contigs.fa.gz +
 # hg38.alt_locations.tsv (stage4: unresolved insertions that are the sequence of an hg38 alt haplotype placed over the
 # site, call_alt_haplotype_insertions.py; both needed)
 # stage4 also writes output/<c>.unresolved_queries.fa (inserted sequences of the unresolved and diverged-copy calls, for
@@ -34,7 +36,7 @@
 # Needs on PATH: python3 (pysam), Rscript (data.table, optparse), bcftools, minimap2 (stage4).
 set -euo pipefail
 
-usage() { sed -n '2,34p' "$0"; exit 1; }
+usage() { sed -n '2,36p' "$0"; exit 1; }
 [[ $# -lt 1 ]] && usage
 stage=$1; shift
 W=""; c=""; remap=""; vcf=""; info=""; ref=""; svan=""; svanh=""; minlen=50; paf=""; rm=""; R=""; t2t=""; sam=""; ih=""; it=""; th=2
@@ -60,11 +62,11 @@ link_resources() {
   for f in REPEATS_hg38.bed.gz variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz immune_loci.hg38.bed \
            known_cnv_loci.hg38.bed hg38.cytoBand.txt hg38.sd_reference.gd_blocks.bed hg38.sd_reference.loci.bed \
            hg38.sd_reference.copies.bed hs1.ncbiRefSeqCurated.txt.gz genomicSuperDups.txt.gz; do
-    [[ -e $I/$f ]] || ln -s "$R/$f" "$I/$f"
+    [[ -e $I/$f ]] || ln -sfn "$R/$f" "$I/$f"
   done
-  for f in GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz hg38.ncbiRefSeqPsl.txt.gz \
+  for f in GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz vamos_catalog.ori.v2.1.TRGT.bed.gz hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz hg38.ncbiRefSeqPsl.txt.gz \
            hg38.ncbiRefSeqCurated.txt.gz; do
-    [[ -e $I/$f || ! -e $R/$f ]] || ln -s "$R/$f" "$I/$f"
+    [[ -e $I/$f || ! -e $R/$f ]] || ln -sfn "$R/$f" "$I/$f"
   done
 }
 
@@ -234,6 +236,14 @@ stage4)
   python3 scripts/annotate_mei_groups.py --table $O/$c.final_annotation.tsv --rmsk "$R/rmsk.txt.gz" --mei-stage $O/$c.mei_stage.tsv \
     --out $O/$c.final_annotation.mei_groups.tsv > /dev/null
   mv $O/$c.final_annotation.mei_groups.tsv $O/$c.final_annotation.tsv
+  # catalog TRs: unresolved insertions at a TRExplorer / Vamos / GIAB interval, scored by base coverage of reference and
+  # non-reference TR units -> STR / VNTR (expansion or -like) or a tandem duplication of unique sequence + TR
+  trb=(--tr-bed TRExplorer=$I/variation_clusters_and_isolated_TRs_v1.0.1.hg38.TRGT.bed.gz)
+  [[ -e $I/vamos_catalog.ori.v2.1.TRGT.bed.gz ]] && trb+=(--tr-bed Vamos=$I/vamos_catalog.ori.v2.1.TRGT.bed.gz)
+  [[ -e $I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz ]] && trb+=(--tr-bed GIAB=$I/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz)
+  python3 scripts/call_catalog_tr_insertions.py --table $O/$c.final_annotation.tsv --sequences $O/$c.inserted_sequences.fa \
+    --ref-fa "$ref" "${trb[@]}" --out $O/$c.final_annotation.catalog_tr.tsv --calls $O/$c.catalog_tr_calls.tsv
+  mv $O/$c.final_annotation.catalog_tr.tsv $O/$c.final_annotation.tsv
   # sequence of another hg38 haplotype: unresolved insertions aligned to the hg38 alt contigs placed over the site
   if [[ -s $R/hg38.alt_contigs.fa.gz && -s $R/hg38.alt_locations.tsv ]]; then
     awk -F'\t' 'NR>1 && $3=="unresolved"{print $1}' $O/$c.final_annotation.tsv > $I/$c.alt_queries.ids.txt

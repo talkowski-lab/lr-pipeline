@@ -33,6 +33,7 @@ workflow AnnotateInsertionOrigins {
         File t2t_genes
         File rmsk_txt
         File giab_tr_bed
+        File vamos_tr_bed
         File refseq_rna_fa
         File refseq_psl
         File refseq_genes
@@ -239,6 +240,8 @@ workflow AnnotateInsertionOrigins {
                 genomic_superdups = genomic_superdups,
                 t2t_genes = t2t_genes,
                 rmsk_txt = rmsk_txt,
+                giab_tr_bed = giab_tr_bed,
+                vamos_tr_bed = vamos_tr_bed,
                 alt_contigs_fa = alt_contigs_fa,
                 alt_locations_tsv = alt_locations_tsv,
                 prefix = "~{prefix}.~{contigs[i]}.stage4",
@@ -334,6 +337,7 @@ task RunStage {
         File t2t_genes
         File? rmsk_txt
         File? giab_tr_bed
+        File? vamos_tr_bed
         File? refseq_rna_fa
         File? refseq_psl
         File? refseq_genes
@@ -363,6 +367,9 @@ task RunStage {
         fi
         if [ -n "~{default="" giab_tr_bed}" ]; then
             ln -s ~{default="" giab_tr_bed} res/GIAB_v3.6_GRCh38_AllTandemRepeats.bed.gz
+        fi
+        if [ -n "~{default="" vamos_tr_bed}" ]; then
+            ln -s ~{default="" vamos_tr_bed} res/vamos_catalog.ori.v2.1.TRGT.bed.gz
         fi
         if [ -n "~{default="" refseq_psl}" ]; then
             ln -s ~{default="" refseq_rna_fa} res/hg38.seqNcbiRefSeq.NM_NR.rna.fa.gz
