@@ -3281,3 +3281,67 @@ PYCODE
         maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
     }
 }
+
+task SumPerSampleCountTables {
+    input {
+        Array[File] count_tsvs
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        python3 - "~{write_lines(count_tsvs)}" "~{prefix}.per_sample_counts.tsv" <<'PYEOF'
+import sys
+
+# Sum integer count columns per sample across tables that share the header "sample<TAB>col1<TAB>col2...".
+# Samples are written in order of first appearance; a sample missing from a table adds 0 there.
+paths = [p.strip() for p in open(sys.argv[1]) if p.strip()]
+cols, totals, order = None, {}, []
+for path in paths:
+    with open(path) as f:
+        header = f.readline().rstrip("\n").split("\t")
+        if cols is None:
+            cols = header[1:]
+        elif header[1:] != cols:
+            sys.exit(f"column mismatch in {path}: {header[1:]} vs {cols}")
+        for line in f:
+            fields = line.rstrip("\n").split("\t")
+            sample = fields[0]
+            if sample not in totals:
+                totals[sample] = [0] * len(cols)
+                order.append(sample)
+            totals[sample] = [a + int(b) for a, b in zip(totals[sample], fields[1:])]
+with open(sys.argv[2], "w") as out:
+    out.write("\t".join(["sample"] + cols) + "\n")
+    for sample in order:
+        out.write("\t".join([sample] + [str(v) for v in totals[sample]]) + "\n")
+print(f"{len(paths)} tables, {len(order)} samples, columns: {', '.join(cols)}", file=sys.stderr)
+PYEOF
+    >>>
+
+    output {
+        File per_sample_counts = "~{prefix}.per_sample_counts.tsv"
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 2,
+        disk_gb: ceil(size(count_tsvs, "GB")) + 5,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
+    }
+}

@@ -1128,6 +1128,28 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: PerSampleSnvIndelSvCounts
+    primaryDescriptorPath: /wdl/02_variant_TR_constraint/PerSampleSnvIndelSvCounts.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
+    name: PerSampleTrgtAltCounts
+    primaryDescriptorPath: /wdl/02_variant_TR_constraint/PerSampleTrgtAltCounts.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: LocalAssemblyHifiasm
     primaryDescriptorPath: /wdl/05_CNV_depth_calling/LocalAssemblyHifiasm.wdl
     filters:
