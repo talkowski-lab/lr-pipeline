@@ -2,7 +2,9 @@ version 1.0
 
 # Per-sample counts of SNVs and of deletions / insertions in size bins, from per-contig VCFs (small-variant or SV).
 # 1. CountPerContig (one job per VCF): keeps FILTER PASS sites when pass_only, splits multiallelic records into biallelic
-#    ones (bcftools norm -m -any), drops spanning-deletion (*) alleles, and counts, per sample, the variants the sample
+#    ones (bcftools norm -m -any; all INFO fields but SVTYPE / SVLEN and all FORMAT fields but GT are dropped first, as
+#    their per-allele values make the split run out of memory on multiallelic tandem-repeat records), drops
+#    spanning-deletion (*) alleles, and counts, per sample, the variants the sample
 #    carries: a GT with any non-reference allele (0/1, 1/1, ./1, 1|0, haploid 1) counts once. Carriers are selected with
 #    GT~"[1-9]" rather than GT="alt", which skips partly missing genotypes such as ./1 (male chrX / chrY calls). A sample
 #    with GT 1/2 at a multiallelic site counts once for each of the two split records.
@@ -97,8 +99,20 @@ task CountPerContig {
         if grep -q '^##INFO=<ID=SVTYPE,' header.txt; then svtype="%INFO/SVTYPE"; fi
         if grep -q '^##INFO=<ID=SVLEN,' header.txt; then svlen="%INFO/SVLEN"; fi
 
+        # drop every INFO field but SVTYPE / SVLEN and every FORMAT field but GT before splitting: per-allele and
+        # per-genotype fields (PL, AD, ALLR, MC, ...) of tandem-repeat records with hundreds of alleles make
+        # bcftools norm -m -any run out of memory
+        info_drop=$( (grep '^##INFO=<ID=' header.txt || true) | sed -E 's/^##INFO=<ID=([^,>]+).*/INFO\/\1/' \
+            | (grep -vxE 'INFO/(SVTYPE|SVLEN)' || true) | paste -sd, -)
+        format_drop=$( (grep '^##FORMAT=<ID=' header.txt || true) | sed -E 's/^##FORMAT=<ID=([^,>]+).*/FORMAT\/\1/' \
+            | (grep -vx 'FORMAT/GT' || true) | paste -sd, -)
+        drop=$(printf '%s,%s' "${info_drop}" "${format_drop}" | sed -E 's/^,+//; s/,+$//')
+        strip=(bcftools view -Ou)
+        if [ -n "${drop}" ]; then strip=(bcftools annotate -x "${drop}" -Ou); fi
+
         # one line per record with at least one carrier: REF ALT SVTYPE SVLEN, then SAMPLE=GT per carrier
         bcftools view ~{if pass_only then "-f PASS" else ""} -Ou ~{vcf} \
+            | "${strip[@]}" \
             | bcftools norm -m -any -Ou \
             | bcftools view -e 'ALT="*"' -Ou \
             | bcftools query -i 'GT~"[1-9]"' -f "%REF\t%ALT\t${svtype}\t${svlen}[\t%SAMPLE=%GT]\n" \
