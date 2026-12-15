@@ -837,6 +837,17 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: TRGTMerge
+    primaryDescriptorPath: /wdl/tools/TRGTMerge.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: TRGTLPS
     primaryDescriptorPath: /wdl/tools/TRGTLPS.wdl
     filters:
