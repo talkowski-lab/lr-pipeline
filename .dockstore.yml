@@ -846,6 +846,16 @@ workflows:
         - xz_analyses
       tags:
         - /.*/
+  - subclass: WDL
+    name: SummarizeTRGTMerged
+    primaryDescriptorPath: /wdl/tools/SummarizeTRGTMerged.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
 
   - subclass: WDL
     name: TRGTLPS
