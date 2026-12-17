@@ -1030,6 +1030,17 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: EstimateKIV2CopyNumber
+    primaryDescriptorPath: /wdl/05_CNV_depth_calling/EstimateKIV2CopyNumber.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: ScoreCnvBreakpoints
     primaryDescriptorPath: /wdl/05_CNV_depth_calling/ScoreCnvBreakpoints.wdl
     publish: true
