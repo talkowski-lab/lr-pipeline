@@ -144,6 +144,15 @@ workflows:
       tags:
         - /.*/
 
+  - subclass: WDL
+    name: ParaphaseCohort
+    primaryDescriptorPath: /wdl/annotation/ParaphaseCohort.wdl
+    filters:
+      branches:
+        - aou_scaling
+      tags:
+        - /.*/
+
   # --
   # QC
   # --

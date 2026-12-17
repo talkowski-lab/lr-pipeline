@@ -97,6 +97,8 @@ workflow AnnotateParaphase {
         File report_json = ReportParaphase.report_json
         File provenance_json = ReportParaphase.provenance_json
         File prepared_json = PrepareParaphase.prepared
+        File copies_tsv = PrepareParaphase.copies_tsv
+        File calls_tsv = PrepareParaphase.calls_tsv
         File vep_json = AnnotateParaphaseSites.vep_json
         File annotated_vcf = AnnotateParaphaseSites.annotated_vcf
         File annotated_vcf_idx = AnnotateParaphaseSites.annotated_vcf_idx
@@ -184,6 +186,8 @@ task PrepareParaphase {
     output {
         File prepared = prefix + ".prepared.json"
         File sites_vcf = prefix + ".sites.vcf"
+        File copies_tsv = prefix + ".copies.tsv.gz"
+        File calls_tsv = prefix + ".calls.tsv.gz"
     }
 
     RuntimeAttr default_attr = object {
