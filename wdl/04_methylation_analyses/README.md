@@ -370,3 +370,33 @@ Outputs:
 Caveat: the methylation hap1/hap2 come from read HP tags and the VCF phase from GT/PS; they are consistent only if
 both derive from the same phasing, and only within a phase block. Treat `alt_on_outlier_haplotype` as provisional
 until checked (e.g. concordance for variants inside HyperASM regions); the phase-agnostic columns do not depend on it.
+
+## ReadRepeatMethylation (per-read methylation in tandem repeats, many samples x many sites)
+
+`ReadRepeatMethylation.wdl` (figure `ReadRepeatMethylation.workflow.pdf`) measures PacBio 5mC (MM/ML tags) inside
+tandem repeats, including sequence inserted relative to the reference, and in their flanks, read by read, for every
+sample x site. BAMs are read remotely (gs:// paths as `String`, token from the VM metadata server,
+`requester_pays_project` optional); only the reads over each site are fetched, so nothing is localized.
+
+Inputs: `aligned_bams` / `sample_ids` (parallel arrays; aligned BAMs with MM/ML, index next to each), `sites_tsv`
+(tab-separated: site_id, repeat `chrom:start-end` 1-based inclusive, optional left_flank, right_flank; `.` = the
+defaults), `prefix`, `left_flank` / `right_flank` (500 bp), `anchor_len` (30), `kmer_len` (14), `search_window`
+(500), `min_prob` (0.5), `ref_fa` / `ref_fai`, `pysam_docker` (quay.io/biocontainers/pysam:0.24.1).
+
+Steps: `PrepareSites` (once) takes the left / right anchors and the reference repeat length from the reference;
+`SampleRepeatMethylation` (scatter over samples) finds the repeat in each primary read's own sequence between the
+anchors (left anchor within `search_window` bp of where the read aligns to the repeat start), so expansions held as
+insertions or soft clips are measured in full; `MergeSampleTables` joins the per-sample tables.
+
+Outputs: `sites` (sites with anchors), `summary` (per sample x site x haplotype: `all`, `HP1`, `HP2`, `untagged`;
+reads, spanning reads, with MM/ML, repeat length min / median / max, mean per-read 5mC probability and fraction
+>= min_prob in the repeat, mean 5mC in the flanks), `reads` (per read: flag, mapq, HP, PS, orientation, status,
+repeat length, CpGs and 5mC in repeat and flanks, repeat sequence in the read), `sample_cpgs` (per sample, per read
+per CpG: position relative to the repeat start, part, probability).
+
+Read status: `ok`, `ok_no_MM` (spans the repeat, no MM/ML), `left_anchor_not_found` / `right_anchor_not_found`
+(does not span), `hard_clipped`. Test (public HG002 / HG004 Revio GRCh38 BAMs over https, FRAXF, FMR1, DIP2B): HG004
+(female) shows the inactive X at FRAXF and FMR1 (HP1 repeat 5mC 0.81 / 0.80, HP2 0.08 / 0.15); HG002 (male) 0.04 /
+0.06. Same per-read values as the standalone `read_repeat_methylation.py`
+(`02_STR/STR_database/analyses/DIP2B_FRA12A_methylation/scripts/`), which also makes the workflow figure
+(`plot_read_repeat_methylation_workflow_diagram.R -o ReadRepeatMethylation.workflow.pdf`).

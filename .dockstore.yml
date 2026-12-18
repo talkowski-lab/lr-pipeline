@@ -913,6 +913,17 @@ workflows:
 
   # Analysis Workflows
   - subclass: WDL
+    name: ReadRepeatMethylation
+    primaryDescriptorPath: /wdl/04_methylation_analyses/ReadRepeatMethylation.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: ClusterDepthCnvs
     primaryDescriptorPath: /wdl/05_CNV_depth_calling/ClusterDepthCnvs.wdl
     publish: true
