@@ -1083,6 +1083,19 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: PlotRegionDepthProfiles
+    primaryDescriptorPath: /wdl/05_CNV_depth_calling/PlotRegionDepthProfiles.wdl
+    testParameterFiles:
+      - /wdl/05_CNV_depth_calling/PlotRegionDepthProfiles.inputs.json
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: ScoreCnvBreakpoints
     primaryDescriptorPath: /wdl/05_CNV_depth_calling/ScoreCnvBreakpoints.wdl
     publish: true
