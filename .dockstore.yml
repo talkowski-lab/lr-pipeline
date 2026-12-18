@@ -202,6 +202,7 @@ workflows:
   - subclass: WDL
     name: CreateRegionDepthMatrix
     primaryDescriptorPath: /wdl/annotation_utils/CreateRegionDepthMatrix.wdl
+    publish: true
     filters:
       branches:
         - main
