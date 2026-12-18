@@ -4,10 +4,9 @@ version 1.0
 # row per contig (plus a 'total' row and, when mosdepth was run with --by, '<contig>_region' rows, both
 # skipped):
 #   chrom  length  bases  mean  min  max
-# Per sample the contig rows are pooled into one row of a cohort table: the genome mean is the bases-weighted
-# mean (total bases / total length), and the median is the length-weighted median of the per-contig means.
-# The per-base depth distribution is not in these files, so a true per-base genome median cannot be recovered
-# from them; median_contig_depth is the per-contig summary of it and is named accordingly.
+# Per sample the contig rows are pooled into one genome-wide row of a cohort table, each contig weighted by
+# its length: mean_depth is the bases-weighted mean (total bases / total length) and median_depth is the
+# length-weighted median of the per-contig means.
 
 import "../utils/Structs.wdl"
 
@@ -55,7 +54,7 @@ workflow SummarizeMosdepthCoverage {
     output {
         File coverage_summary_table = MergeCoverageSummaries.coverage_table
         Array[Float] mean_depth = SummarizeSampleCoverage.mean_depth
-        Array[Float] median_contig_depth = SummarizeSampleCoverage.median_contig_depth
+        Array[Float] median_depth = SummarizeSampleCoverage.median_depth
     }
 }
 
@@ -115,7 +114,7 @@ with open("~{prefix}.coverage_row.tsv", "w") as out:
                  min(r[3] for r in rows.values()), max(r[4] for r in rows.values())))
 with open("mean_depth.txt", "w") as out:
     out.write("%.2f\n" % mean_depth)
-with open("median_contig_depth.txt", "w") as out:
+with open("median_depth.txt", "w") as out:
     out.write("%.2f\n" % median_depth)
 CODE
     >>>
@@ -123,7 +122,7 @@ CODE
     output {
         File coverage_row = "~{prefix}.coverage_row.tsv"
         Float mean_depth = read_float("mean_depth.txt")
-        Float median_contig_depth = read_float("median_contig_depth.txt")
+        Float median_depth = read_float("median_depth.txt")
     }
 
     RuntimeAttr default_attr = object {
@@ -157,7 +156,7 @@ task MergeCoverageSummaries {
     command <<<
         set -euo pipefail
 
-        printf 'sample\tn_contigs\tgenome_length\ttotal_bases\tmean_depth\tmedian_contig_depth\tmin_depth\tmax_depth\n' \
+        printf 'sample\tn_contigs\tgenome_length\ttotal_bases\tmean_depth\tmedian_depth\tmin_depth\tmax_depth\n' \
             > ~{prefix}.coverage_summary.tsv
         cat $(cat ~{write_lines(sample_summaries)}) >> ~{prefix}.coverage_summary.tsv
     >>>

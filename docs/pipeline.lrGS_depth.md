@@ -22,7 +22,7 @@ Everything runs in the workspace above, on the `LR_sample_30x` table (292 sample
 | # | Workflow | Level | In | Out |
 |---|---|---|---|---|
 | LR_depth_01 | MosDepth | sample | BAM | per-base BED + summary, per contig |
-| LR_depth_02 | SummarizeMosdepthCoverage | cohort | per-contig summaries | genome mean / median per sample |
+| LR_depth_02 | SummarizeMosdepthCoverage | cohort | per-contig summaries | genome mean / median depth per sample |
 | LR_depth_03 | CreateSampleReadCounts | sample | per-base BEDs | binned counts at one bin size |
 | LR_depth_04 | CreateCohortDepthFiles | cohort | per-base BEDs | cohort RD matrix + median coverage + ploidy |
 | LR_depth_05 | CreateRegionDepthMatrix | cohort | per-base BEDs + regions | RD matrix over target regions only |
@@ -57,12 +57,12 @@ into the single `mosdepth_per_base_combined` + `_idx`.
 
 **LR_depth_02 - [SummarizeMosdepthCoverage](../wdl/annotation_utils/SummarizeMosdepthCoverage.wdl)**
 Pools each sample's per-contig summary files into one row and merges them into a cohort table: `sample,
-n_contigs, genome_length, total_bases, mean_depth, median_contig_depth, min_depth, max_depth`. `mean_depth` is
-the bases-weighted genome mean; `median_contig_depth` is the length-weighted median of the per-contig means -
-the per-base depth distribution is not in these files, so a true per-base genome median cannot be recovered
-from them. The `total` and `<contig>_region` rows are skipped and a repeated contig counted once. Pass
+n_contigs, genome_length, total_bases, mean_depth, median_depth, min_depth, max_depth`. Both are genome-wide
+with each contig weighted by its length: `mean_depth` is the bases-weighted mean (total bases / total length),
+`median_depth` the length-weighted median of the per-contig means. The `total` and `<contig>_region` rows are
+skipped and a repeated contig counted once. Pass
 `contigs` to restrict the genome to the autosomes when comparing samples of different karyotype. Scattered over
-samples, so the method config maps `mean_depth` and `median_contig_depth` back onto `LR_sample_30x` columns and
+samples, so the method config maps `mean_depth` and `median_depth` back onto `LR_sample_30x` columns and
 keeps the cohort table as a workspace file.
 
 
@@ -202,7 +202,7 @@ example built from the public GATK-SV 1KGP reference panel.
    (`CreateSampleReadCounts` @ `main`, `BinDepthWindows` @ `xz_analyses`). Merging `xz_analyses` into `main`
    would put the whole pipeline on one branch.
 4. **Method configs.** LR_depth_02 has no config in the workspace yet; it needs one on `LR_sample_30x` with
-   `mean_depth` and `median_contig_depth` mapped back onto table columns.
+   `mean_depth` and `median_depth` mapped back onto table columns.
 5. **Renaming.** Done on 2026-12-18: all 29 depth configs in the workspace were renamed in place to
    `LR_depth_NN_<WorkflowName>`, so the Terra workflow list now sorts into run order. `Automop`, `Sawfish` and
    `HiFiCNV` are not part of this pipeline and kept their names. Terra renames configs in place, so no config
