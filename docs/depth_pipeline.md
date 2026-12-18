@@ -1,0 +1,199 @@
+# Depth Pipeline
+This document organizes the read-depth workflows of the long-read CNV work into one numbered pipeline, from raw
+alignments through per-base coverage, binned matrices and depth CNV calling. It is the depth-side companion to
+[pipeline.md](pipeline.md).
+
+Workflows are numbered `LR_depth_NN`. The number is the pipeline position, not part of the WDL name: it is the
+name to give the **Terra method configuration**, so the workflow list in
+[LR_GNOMAD-AoU_TALK_CNV-Benchmarking](https://app.terra.bio/#workspaces/LR_GNOMAD_1_CO-AoU_TALK/LR_GNOMAD-AoU_TALK_CNV-Benchmarking/workflows)
+sorts into run order. A config that pins a parameter keeps it as a suffix, e.g. `LR_depth_03_1k`.
+
+Everything runs in the workspace above, on the `LR_sample_30x` table (292 samples) and its
+`LR_sample_30x_set` sets; `LR_sample_15x` holds the downsampled parallel cohort.
+
+
+---
+
+
+## Overview
+
+| # | Workflow | Level | In | Out |
+|---|---|---|---|---|
+| LR_depth_01 | MosDepth | sample | BAM | per-base BED + summary, per contig |
+| LR_depth_02 | SummarizeMosdepthCoverage | cohort | per-contig summaries | genome mean / median per sample |
+| LR_depth_03 | CreateSampleReadCounts | sample | per-base BEDs | binned counts at one bin size |
+| LR_depth_04 | CreateCohortDepthFiles | cohort | per-base BEDs | cohort RD matrix + median coverage + ploidy |
+| LR_depth_05 | CreateRegionDepthMatrix | cohort | per-base BEDs + regions | RD matrix over target regions only |
+| LR_depth_06 | EstimateKIV2CopyNumber | cohort | per-base BEDs | LPA KIV-2 copy number per sample |
+| LR_depth_07 | CreateDepthIntervals | cohort | ref index | gCNV interval list at one bin size |
+| LR_depth_08 | LongReadCNVs | cohort | intervals + RD matrix | gCNV raw depth CNV calls |
+| LR_depth_09 | EdgeScanCnv | cohort | RD matrix | edge-scan DEL / DUP candidates |
+| LR_depth_10 | FilterDepthCalls | cohort | raw calls + RD matrix | breakpoint-refined, filtered calls |
+| LR_depth_11 | ClusterDepthCnvs | cohort | filtered calls | one record per CNV, carriers assigned |
+| LR_depth_12 | DepthCnvMergeGenotype | cohort | both callers' calls | merged sites, genotyped, scored |
+| LR_depth_13 | ScoreCnvBreakpoints | cohort | genotyped carriers | per-carrier breakpoint scores |
+| LR_depth_14 | BinDepthWindows | cohort | RD matrix | window-level copy number for chosen samples |
+| LR_depth_15 | PlotCnvDepthProfiles | cohort | site BEDs + RD matrix | depth profile PDFs per site |
+| LR_depth_16 | GDBreakpointProfiles | cohort | GD loci + RD matrix | breakpoint figures per GD locus |
+| LR_depth_17 | CreateCohortCoverageSummary | cohort | per-base BEDs | coverage breadth at depth thresholds |
+
+
+---
+
+
+## 1. Per-Sample Coverage
+Every downstream step reads from the per-base coverage produced once here.
+
+**LR_depth_01 - [MosDepth](../wdl/tools/MosDepth.wdl)** ([docs](workflows.md#mosdepth))
+Runs mosdepth on the 30x aligned reads, one task per contig (`single_contig = true`), writing the per-base
+depth BED, its index and the per-contig summary. **Run without a MAPQ cut** (`-Q 0`): near-identical reference
+copies in segmental duplications carry low MAPQ, and filtering them silently erases depth exactly where the CNV
+work needs it. Outputs land in `LR_sample_30x` as `mosdepth_per_base` (24-element array, one per contig),
+`mosdepth_per_base_csi` and `mosdepth_summary`; `ConcatenateMosDepth` optionally collapses the per-contig BEDs
+into the single `mosdepth_per_base_combined` + `_idx`.
+
+**LR_depth_02 - [SummarizeMosdepthCoverage](../wdl/annotation_utils/SummarizeMosdepthCoverage.wdl)**
+Pools each sample's per-contig summary files into one row and merges them into a cohort table: `sample,
+n_contigs, genome_length, total_bases, mean_depth, median_contig_depth, min_depth, max_depth`. `mean_depth` is
+the bases-weighted genome mean; `median_contig_depth` is the length-weighted median of the per-contig means -
+the per-base depth distribution is not in these files, so a true per-base genome median cannot be recovered
+from them. The `total` and `<contig>_region` rows are skipped and a repeated contig counted once. Pass
+`contigs` to restrict the genome to the autosomes when comparing samples of different karyotype. Scattered over
+samples, so the method config maps `mean_depth` and `median_contig_depth` back onto `LR_sample_30x` columns and
+keeps the cohort table as a workspace file.
+
+
+---
+
+
+## 2. Binned Coverage
+Per-base coverage is reduced to fixed bins. One binning rule is used everywhere: the **median** of the per-base
+depths in the bin, bins anchored at multiples of the bin size, bases with no run counted as 0, coordinates
+0-based half-open. Every matrix below shares that grid, so they are interchangeable.
+
+**LR_depth_03 - [CreateSampleReadCounts](../wdl/annotation_utils/CreateSampleReadCounts.wdl)**
+Per-sample binned depth at one `bin_size`, sorted against `ref_dict`. Run once per bin size in use - 100 bp for
+the depth matrix, 1 kb and above for gCNV - with the bin size in the config name (`LR_depth_03_100`,
+`LR_depth_03_1k`, `LR_depth_03_2k`) and the output written to a matching column
+(`binned_read_counts_1k`, `binned_read_counts_2k`).
+
+**LR_depth_04 - [CreateCohortDepthFiles](../wdl/annotation_utils/CreateCohortDepthFiles.wdl)**
+Builds the cohort read-depth matrix every calling and plotting step reads: bins each sample's per-base BED
+(`BinMosdepth`, `bin_size = 100`), pastes the columns (`ZPaste`) into `#Chr Start End <sample1> ...`, bgzips and
+tabix-indexes it, and alongside it computes per-sample median coverage (`MedianCov`) and the ploidy matrix and
+estimated copy numbers (`PloidyScore`). The current cohort matrix and medians are
+
+```
+gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/submissions/1db32d64-.../call-ZPaste/all_samples.RD.txt.gz
+gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/submissions/1db32d64-.../call-MedianCov/all_samples_medianCov.transposed.bed
+```
+
+Every downstream workflow reads this matrix **in place over `gs://`** with pysam and an OAuth token from the VM
+metadata server; it is never localized.
+
+
+---
+
+
+## 3. Region-Restricted Depth
+Side branch off LR_depth_01: the same grid and the same binning rule, but only over target regions, so the cost
+follows the regions rather than the genome. Neither step needs the cohort matrix to exist.
+
+**LR_depth_05 - [CreateRegionDepthMatrix](../wdl/annotation_utils/CreateRegionDepthMatrix.wdl)**
+([figure](../wdl/annotation_utils/CreateRegionDepthMatrix.workflow.pdf))
+Slices each sample's per-base BED by tabix to every region in `regions_bed` plus `flank_bp`, bins at
+`bin_size`, and pastes the samples into one matrix in two stages (`PasteBatch` over batches of
+`paste_batch_size`, then `PasteColumns`), so a cohort of any size stays within the open-file limit. Output is
+grid-identical to LR_depth_04 and usable wherever that matrix is. Locally the same matrix is built by
+[region_cohort_bincov_from_mosdepth.py](../scripts/miscellaneous/region_cohort_bincov_from_mosdepth.py), and
+per-sample binned files are pasted by
+[paste_binned_depth_columns.py](../scripts/miscellaneous/paste_binned_depth_columns.py).
+
+**LR_depth_06 - [EstimateKIV2CopyNumber](../wdl/05_CNV_depth_calling/EstimateKIV2CopyNumber.wdl)**
+([figure](../wdl/05_CNV_depth_calling/EstimateKIV2CopyNumber.workflow.pdf))
+LPA KIV-2 repeat copy number per sample, from KIV-2 depth against a local diploid baseline taken from the rest
+of the LPA window, so the comparison never leaves the locus.
+
+
+---
+
+
+## 4. Depth CNV Calling
+Two callers run on the cohort matrix and are merged.
+
+**LR_depth_07 - [CreateDepthIntervals](../wdl/annotation_utils/CreateDepthIntervals.wdl)**
+Fixed-width interval list over the requested contigs at one `bin_size`, the interval set gCNV is trained and
+called on. Run once per bin size.
+
+**LR_depth_08 - [LongReadCNVs](../wdl/tools/LongReadCNVs.wdl)** ([docs](workflows.md#longreadcnvs))
+GATK gCNV on long-read depth: preprocessing, contig ploidy, cohort or case model, calling and postprocessing,
+against `intervals` (LR_depth_07), the per-sample counts (LR_depth_03) and the cohort matrix and medians
+(LR_depth_04). The parameter sweep behind the current settings is in the `gcnvopt_*` submissions.
+
+**LR_depth_09 - [EdgeScanCnv](../wdl/05_CNV_depth_calling/EdgeScanCnv.wdl)**
+Independent discovery by depth edge scan: sharp drops and rises of cohort-relative depth found with a step
+scan, paired into DEL / DUP candidates, breakpoints refined by shrinking each edge's window. One task per
+contig and sample group.
+
+**LR_depth_10 - [FilterDepthCalls](https://github.com/talkowski-lab/lr-annotation/blob/gcnv-depth-refinement/wdl/annotation_utils/FilterDepthCalls.wdl)**
+Per-sample breakpoint refinement of the raw calls, the sharpness GBM at 0.5 and the SD majority rule, with a
+size floor (>= 10 kb in the runs to date). Lives on the `gcnv-depth-refinement` branch.
+
+**LR_depth_11 - [ClusterDepthCnvs](../wdl/05_CNV_depth_calling/ClusterDepthCnvs.wdl)**
+Clusters overlapping records that share most carriers, scores every carrier against every record of its cluster
+from depth (one-copy step at both breakpoints), and assigns each sample to its best-scoring record, so one CNV
+ends up as one record.
+
+**LR_depth_12 - [DepthCnvMergeGenotype](../wdl/05_CNV_depth_calling/DepthCnvMergeGenotype.wdl)**
+The end-to-end merge: gCNV raw and edge-scan calls -> breakpoint check -> hierarchical merge across the two
+callers -> breakpoint check of the merged calls -> sites -> depth genotyping in the chosen samples ->
+breakpoint check of every genotyped carrier.
+
+**LR_depth_13 - [ScoreCnvBreakpoints](../wdl/05_CNV_depth_calling/ScoreCnvBreakpoints.wdl)**
+The breakpoint check on its own, for re-scoring an existing call set: SD-aware, size-scaled windows, sharpness
+model plus a minimum copy-number step at both ends, one task per region.
+
+
+---
+
+
+## 5. QC and Visualization
+Read the cohort matrix; none of them feed back into calling.
+
+**LR_depth_14 - [BinDepthWindows](../wdl/05_CNV_depth_calling/BinDepthWindows.wdl)**
+Aggregates the 100 bp matrix into fixed windows per contig for chosen samples, as copy number relative to each
+sample's genome-wide median and relative to the cohort median of each window.
+
+**LR_depth_15 - [PlotCnvDepthProfiles](../wdl/05_CNV_depth_calling/PlotCnvDepthProfiles.wdl)**
+One depth-profile PDF per site BED, all carriers coloured, sites flanked by `max(flank_mult x size,
+min_flank)`, depth normalized as `RD / sample median coverage x 2`.
+
+**LR_depth_16 - [GDBreakpointProfiles](../wdl/05_CNV_depth_calling/GDBreakpointProfiles.wdl)**
+Per genomic-disorder locus: both breakpoint SDs profiled with depth, BAF and LD, under a full-width copy-number
+overview of the whole locus.
+
+**LR_depth_17 - [CreateCohortCoverageSummary](../wdl/annotation_utils/CreateCohortCoverageSummary.wdl)**
+Coverage **breadth** rather than depth: the fraction of each window covered at each of `thresholds`. Distinct
+from LR_depth_02, which summarizes depth.
+
+
+---
+
+
+## Open Items
+1. **One matrix per contig.** LR_depth_04 emits a single genome-wide `all_samples.RD.txt.gz`. Sharding `ZPaste`
+   by contig would give `<prefix>.<contig>.RD.txt.gz` + index, which is what the downstream steps actually slice
+   and would cut what each one has to open. Needs a change to `CreateCohortDepthFiles`.
+2. **1 kb cohort matrix.** LR_depth_03 is run at 1 kb and 2 kb, but LR_depth_04 only builds the 100 bp matrix;
+   there is no cohort matrix at 1 kb.
+3. **Branch split.** `main` has LR_depth_03, 04, 07 and 17; `xz_analyses` has LR_depth_02, 05, 06, 09, 11, 12,
+   13, 14, 15, 16; LR_depth_10 is only on `gcnv-depth-refinement`. `main` also renamed
+   `CreateReadCountsFile` -> `CreateSampleReadCounts` and `CreateCoverageFile` -> `CreateCohortCoverageSummary`,
+   which `xz_analyses` still carries under the old names. The Dockstore configs follow suit
+   (`CreateSampleReadCounts` @ `main`, `BinDepthWindows` @ `xz_analyses`). Merging `xz_analyses` into `main`
+   would put the whole pipeline on one branch.
+4. **Method configs.** LR_depth_02 has no config in the workspace yet; it needs one on `LR_sample_30x` with
+   `mean_depth` and `median_contig_depth` mapped back onto table columns.
+5. **Renaming.** The existing configs keep ad-hoc names (`CreateSampleReadCounts_5k_chr12`,
+   `BinDepthWindows`, `LongReadCNVs_depth_filter`). Renaming them to `LR_depth_NN...` is what makes the list
+   above readable in Terra.

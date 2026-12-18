@@ -46,5 +46,6 @@ archive/             # Deprecated workflows, scripts, and dockerfiles
 - [Cohort](docs/cohort.md) - sample cohorts, sizes and metadata sources.
 - [Conventions](docs/conventions.md) - WDL, Python and codebase conventions.
 - [Pipeline](docs/pipeline.md) - end-to-end pipeline description covering callset generation, preprocessing and annotation.
+- [Depth Pipeline](docs/depth_pipeline.md) - numbered read-depth pipeline (LR_depth_01 ...), from mosdepth per-base coverage through binned matrices to depth CNV calling.
 - [References](docs/references.md) - all reference files and their GCS locations.
 - [Workflows](docs/workflows.md) - annotation workflows, annotation utilities and tool wrappers with inputs and outputs.
