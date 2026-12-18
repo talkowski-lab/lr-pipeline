@@ -7,6 +7,8 @@ version 1.0
 # Bins are anchored at multiples of bin_size and coordinates are 0-based half-open, so the matrix has the same
 # grid and the same binning rule as the whole-genome one CreateCohortDepthFiles builds, and can be used wherever
 # that matrix is used. Only the target windows are read, so the cost scales with the regions, not the genome.
+# Pasting is done in two stages, paste_batch_size samples per shard and then once across the shards, so a cohort
+# of any size stays within the open-file limit and the per-sample column extraction runs in parallel.
 
 import "../utils/Structs.wdl"
 
@@ -20,10 +22,12 @@ workflow CreateRegionDepthMatrix {
 
         Int flank_bp = 0
         Int bin_size = 100
+        Int paste_batch_size = 100
 
         String utils_docker
 
         RuntimeAttr? runtime_attr_bin
+        RuntimeAttr? runtime_attr_paste_batch
         RuntimeAttr? runtime_attr_paste
     }
 
@@ -34,9 +38,13 @@ workflow CreateRegionDepthMatrix {
         regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
         flank_bp: "Flank added to each side of every region before binning"
         bin_size: "Bin width, bp; windows are snapped out to bin boundaries and overlapping windows merged"
+        paste_batch_size: "Samples pasted per shard before the shards are pasted together; keep well under 1000"
     }
 
-    scatter (i in range(length(per_base_beds))) {
+    Int n_samples = length(per_base_beds)
+    Int n_batches = (n_samples + paste_batch_size - 1) / paste_batch_size
+
+    scatter (i in range(n_samples)) {
         call BinSampleRegions {
             input:
                 per_base_bed = per_base_beds[i],
@@ -51,9 +59,25 @@ workflow CreateRegionDepthMatrix {
         }
     }
 
+    scatter (b in range(n_batches)) {
+        scatter (i in range(n_samples)) {
+            if (i / paste_batch_size == b) {
+                File batch_member = BinSampleRegions.binned_depth[i]
+            }
+        }
+        call PasteBatch {
+            input:
+                sample_columns = select_all(batch_member),
+                prefix = prefix + ".batch_" + b,
+                docker = utils_docker,
+                runtime_attr_override = runtime_attr_paste_batch
+        }
+    }
+
     call PasteColumns {
         input:
-            sample_columns = BinSampleRegions.binned_depth,
+            coordinates = BinSampleRegions.binned_depth[0],
+            depth_columns = PasteBatch.depth_columns,
             prefix = prefix,
             docker = utils_docker,
             runtime_attr_override = runtime_attr_paste
@@ -173,7 +197,7 @@ CODE
     }
 }
 
-task PasteColumns {
+task PasteBatch {
     input {
         Array[File] sample_columns
         String prefix
@@ -184,15 +208,49 @@ task PasteColumns {
     command <<<
         set -euo pipefail
 
-        mkdir cols
-        cut -f1-3 ~{sample_columns[0]} > cols/00000
-        i=0
-        while read -r f; do
-            i=$((i + 1))
-            cut -f4 "$f" > "$(printf 'cols/%05d' "$i")"
-        done < ~{write_lines(sample_columns)}
+        n=~{length(sample_columns)}
+        fields=$(seq 4 4 $((4 * n)) | paste -sd, -)
+        paste $(cat ~{write_lines(sample_columns)}) | cut -f"$fields" > ~{prefix}.depth_columns.tsv
+    >>>
 
-        paste cols/* > ~{prefix}.region_depth_matrix.bed
+    output {
+        File depth_columns = "~{prefix}.depth_columns.tsv"
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 2,
+        disk_gb: 3 * ceil(size(sample_columns, "GB")) + 10,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
+    }
+}
+
+task PasteColumns {
+    input {
+        File coordinates
+        Array[File] depth_columns
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        cut -f1-3 ~{coordinates} > coords.tsv
+        paste coords.tsv $(cat ~{write_lines(depth_columns)}) > ~{prefix}.region_depth_matrix.bed
         bgzip ~{prefix}.region_depth_matrix.bed
         tabix -p bed ~{prefix}.region_depth_matrix.bed.gz
     >>>
@@ -204,8 +262,8 @@ task PasteColumns {
 
     RuntimeAttr default_attr = object {
         cpu_cores: 1,
-        mem_gb: 4,
-        disk_gb: 3 * ceil(size(sample_columns, "GB")) + 10,
+        mem_gb: 2,
+        disk_gb: 3 * ceil(size(depth_columns, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
