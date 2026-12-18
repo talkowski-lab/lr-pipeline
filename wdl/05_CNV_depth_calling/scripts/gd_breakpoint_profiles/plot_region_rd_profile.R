@@ -176,6 +176,9 @@ depth_panel <- function(p, r, lab, xlim, show_y_title) {
 }
 
 rg <- fread(opt$regions)
+miss <- setdiff(c("chrom", "start", "end", "ID"), names(rg))
+if (length(miss)) stop("--regions needs a header line with chrom, start, end, ID; missing: ",
+                       paste(miss, collapse = ", "))
 panels <- list()
 heights <- NULL
 n_rows <- 0
