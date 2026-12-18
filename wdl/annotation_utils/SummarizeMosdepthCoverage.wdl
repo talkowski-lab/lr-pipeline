@@ -1,19 +1,20 @@
 version 1.0
 
-# Genome-wide coverage per sample from mosdepth's per-contig summary files. Each summary has a header and one
-# row per contig (plus a 'total' row and, when mosdepth was run with --by, '<contig>_region' rows, both
+# Genome-wide coverage for one sample from mosdepth's per-contig summary files. Each summary has a header and
+# one row per contig (plus a 'total' row and, when mosdepth was run with --by, '<contig>_region' rows, both
 # skipped):
 #   chrom  length  bases  mean  min  max
-# Per sample the contig rows are pooled into one genome-wide row of a cohort table, each contig weighted by
-# its length: mean_depth is the bases-weighted mean (total bases / total length) and median_depth is the
-# length-weighted median of the per-contig means.
+# where 'bases' is the aligned sequence on that contig, so bases / length is its mean depth. The contig rows
+# are pooled into one genome-wide row, each contig weighted by its length: mean_depth is the bases-weighted
+# mean (total bases / total length) and median_depth is the length-weighted median of the per-contig means.
+# Runs on one sample, so the outputs map straight back onto that sample's table columns.
 
 import "../utils/Structs.wdl"
 
 workflow SummarizeMosdepthCoverage {
     input {
-        Array[Array[File]] mosdepth_summaries
-        Array[String] sample_ids
+        Array[File] mosdepth_summaries
+        String sample_id
         String prefix
 
         Array[String] contigs = []
@@ -21,40 +22,31 @@ workflow SummarizeMosdepthCoverage {
         String utils_docker
 
         RuntimeAttr? runtime_attr_summarize
-        RuntimeAttr? runtime_attr_merge
     }
 
     parameter_meta {
-        mosdepth_summaries: "Per-sample mosdepth summary files, one inner array per sample, same order as sample_ids"
-        sample_ids: "Sample IDs, in the order of mosdepth_summaries"
+        mosdepth_summaries: "This sample's mosdepth summary files, one per contig"
+        sample_id: "Sample ID, written into the coverage row"
         contigs: "Restrict the genome to these contigs; empty means every contig found in the summaries"
-        prefix: "Prefix for the output table"
+        prefix: "Prefix for the output file"
     }
 
-    scatter (i in range(length(sample_ids))) {
-        call SummarizeSampleCoverage {
-            input:
-                mosdepth_summaries = mosdepth_summaries[i],
-                sample_id = sample_ids[i],
-                contigs = contigs,
-                prefix = prefix + "." + sample_ids[i],
-                docker = utils_docker,
-                runtime_attr_override = runtime_attr_summarize
-        }
-    }
-
-    call MergeCoverageSummaries {
+    call SummarizeSampleCoverage {
         input:
-            sample_summaries = SummarizeSampleCoverage.coverage_row,
+            mosdepth_summaries = mosdepth_summaries,
+            sample_id = sample_id,
+            contigs = contigs,
             prefix = prefix,
             docker = utils_docker,
-            runtime_attr_override = runtime_attr_merge
+            runtime_attr_override = runtime_attr_summarize
     }
 
     output {
-        File coverage_summary_table = MergeCoverageSummaries.coverage_table
-        Array[Float] mean_depth = SummarizeSampleCoverage.mean_depth
-        Array[Float] median_depth = SummarizeSampleCoverage.median_depth
+        File coverage_row = SummarizeSampleCoverage.coverage_row
+        Int n_contigs = SummarizeSampleCoverage.n_contigs
+        Int genome_length = SummarizeSampleCoverage.genome_length
+        Float mean_depth = SummarizeSampleCoverage.mean_depth
+        Float median_depth = SummarizeSampleCoverage.median_depth
     }
 }
 
@@ -112,6 +104,10 @@ with open("~{prefix}.coverage_row.tsv", "w") as out:
     out.write("~{sample_id}\t%d\t%d\t%d\t%.2f\t%.2f\t%g\t%g\n"
               % (len(rows), genome_length, total_bases, mean_depth, median_depth,
                  min(r[3] for r in rows.values()), max(r[4] for r in rows.values())))
+with open("n_contigs.txt", "w") as out:
+    out.write("%d\n" % len(rows))
+with open("genome_length.txt", "w") as out:
+    out.write("%d\n" % genome_length)
 with open("mean_depth.txt", "w") as out:
     out.write("%.2f\n" % mean_depth)
 with open("median_depth.txt", "w") as out:
@@ -121,6 +117,8 @@ CODE
 
     output {
         File coverage_row = "~{prefix}.coverage_row.tsv"
+        Int n_contigs = read_int("n_contigs.txt")
+        Int genome_length = read_int("genome_length.txt")
         Float mean_depth = read_float("mean_depth.txt")
         Float median_depth = read_float("median_depth.txt")
     }
@@ -129,46 +127,6 @@ CODE
         cpu_cores: 1,
         mem_gb: 2,
         disk_gb: ceil(size(mosdepth_summaries, "GB")) + 10,
-        boot_disk_gb: 10,
-        preemptible_tries: 2,
-        max_retries: 0
-    }
-    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
-    runtime {
-        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
-        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
-        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
-        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
-        docker: docker
-        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
-        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
-    }
-}
-
-task MergeCoverageSummaries {
-    input {
-        Array[File] sample_summaries
-        String prefix
-        String docker
-        RuntimeAttr? runtime_attr_override
-    }
-
-    command <<<
-        set -euo pipefail
-
-        printf 'sample\tn_contigs\tgenome_length\ttotal_bases\tmean_depth\tmedian_depth\tmin_depth\tmax_depth\n' \
-            > ~{prefix}.coverage_summary.tsv
-        cat $(cat ~{write_lines(sample_summaries)}) >> ~{prefix}.coverage_summary.tsv
-    >>>
-
-    output {
-        File coverage_table = "~{prefix}.coverage_summary.tsv"
-    }
-
-    RuntimeAttr default_attr = object {
-        cpu_cores: 1,
-        mem_gb: 2,
-        disk_gb: ceil(size(sample_summaries, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
