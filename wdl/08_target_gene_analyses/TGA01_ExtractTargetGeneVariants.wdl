@@ -351,7 +351,6 @@ task ExtractGeneWindowVariants {
 
         bcftools view \
             -R ~{regions_bed} \
-            --regions-overlap 1 \
             -Ou \
             ~{vcf} \
         | bcftools annotate \
