@@ -4,7 +4,7 @@ import "../utils/Structs.wdl"
 import "../utils/Helpers.wdl"
 import "../00_annotate_SV/AnnotateSVAnnotate.wdl"
 
-workflow Step01_ExtractTargetGeneVariants {
+workflow TGA01_ExtractTargetGeneVariants {
     input {
         Array[File] vcfs
         Array[File] vcf_idxs

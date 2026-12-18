@@ -1,10 +1,11 @@
 # 08_target_gene_analyses
 
 Workflow series for analysing long-read variants in and around a target gene set (first use: blood-lipid genes).
+Workflows are named `TGA<NN>_<Name>` (TGA = target gene analysis, NN = step), so the series sorts together.
 
-## Step01_ExtractTargetGeneVariants.wdl
+## TGA01_ExtractTargetGeneVariants.wdl
 Extracts every variant within or near the target genes from one or more VCFs, adds the annotations each VCF is
-missing, and concatenates the results. Figure: `Step01_ExtractTargetGeneVariants.workflow.pdf` (made by
+missing, and concatenates the results. Figure: `TGA01_ExtractTargetGeneVariants.workflow.pdf` (made by
 `plot_extract_target_gene_variants_workflow_diagram.R` in the lipid_genes study `scripts/`).
 
 Steps:

@@ -923,8 +923,8 @@ workflows:
 
   # Analysis Workflows
   - subclass: WDL
-    name: Step01_ExtractTargetGeneVariants
-    primaryDescriptorPath: /wdl/08_target_gene_analyses/Step01_ExtractTargetGeneVariants.wdl
+    name: TGA01_ExtractTargetGeneVariants
+    primaryDescriptorPath: /wdl/08_target_gene_analyses/TGA01_ExtractTargetGeneVariants.wdl
     publish: true
     filters:
       branches:
