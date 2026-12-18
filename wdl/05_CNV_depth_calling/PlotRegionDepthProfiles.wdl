@@ -19,6 +19,7 @@ workflow PlotRegionDepthProfiles {
 
         Int flank_bp = 50000
         Float cn_max = 6
+        Float? min_depth
         String title = "Read depth across the cohort"
         Float column_width = 11
         Float row_height = 7
@@ -45,6 +46,7 @@ workflow PlotRegionDepthProfiles {
         segdup_bed: "Segmental duplications (chrom, start, end in the first three columns); unmerged shows the most"
         genes: "Gene track (chrom, start, end, gene, strand, feature) or a GENCODE GTF, which is converted"
         samples: "Optional file of sample IDs, one per line: only these are drawn"
+        min_depth: "Optional coverage cutoff: samples below this in median_coverages are dropped"
         highlight: "Optional file of sample IDs drawn in colour over the grey lines"
         plot_script: "plot_region_rd_profile.R"
         font: "Arial TTF installed for cairo_pdf; defaults to the copy staged in the CNV workspace bucket"
@@ -60,6 +62,7 @@ workflow PlotRegionDepthProfiles {
             prefix = prefix,
             flank_bp = flank_bp,
             cn_max = cn_max,
+            min_depth = min_depth,
             title = title,
             column_width = column_width,
             row_height = row_height,
@@ -90,6 +93,7 @@ task PlotDepthProfiles {
         String prefix
         Int flank_bp
         Float cn_max
+        Float? min_depth
         String title
         Float column_width
         Float row_height
@@ -177,6 +181,7 @@ PY
             --regions ~{regions_bed} \
             --flank ~{flank_bp} \
             --cn-max ~{cn_max} \
+            ~{if defined(min_depth) then "--min-depth " + min_depth else ""} \
             --width ~{column_width} \
             --row-height ~{row_height} \
             --title "~{title}" \
