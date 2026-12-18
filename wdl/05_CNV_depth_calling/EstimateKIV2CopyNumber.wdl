@@ -1,9 +1,10 @@
 version 1.0
 
-# LPA KIV-2 repeat copy number per sample from binned coverage. Every KIV-2 unit a sample carries collapses onto the
-# copies present in the reference, so depth over the KIV-2 interval rises in proportion to the sample's total unit
-# count. Each sample's binned coverage file is cut down to the LPA gene plus a flank, the bins overlapping KIV-2 are
-# set aside, and the rest of the window gives a local diploid baseline, so the comparison never leaves the locus:
+# LPA KIV-2 repeat copy number per sample from per-base mosdepth coverage. Every KIV-2 unit a sample carries
+# collapses onto the copies present in the reference, so depth over the KIV-2 interval rises in proportion to the
+# sample's total unit count. Each sample's per-base BED is tabix-sliced to the LPA gene plus a flank and binned in
+# place (per-bin median of per-base depth, as CreateCohortDepthFiles bins it), the bins overlapping KIV-2 are set
+# aside, and the rest of the window gives a local diploid baseline, so the comparison never leaves the locus:
 #   total KIV-2 units (both alleles) = 2 * (median KIV-2 depth / median local depth) * ref_units
 # Medians are used throughout, and the per-unit medians are reported as a QC: the reference units are near identical,
 # so a unit far from the others means the interval or the alignment is off. The estimate is the sum over both
@@ -13,13 +14,15 @@ import "../utils/Structs.wdl"
 
 workflow EstimateKIV2CopyNumber {
     input {
-        Array[File] binned_coverage_files
+        Array[File] per_base_beds
+        Array[File] per_base_bed_idxs
         Array[String] sample_ids
         String prefix
 
         String lpa_region = "chr6:160531482-160664275"
         String kiv2_region = "chr6:160611568-160646868"
         String kiv2_array_region = "chr6:160613619-160646930"
+        Int bin_size = 1000
         Int flank_bp = 50000
         Int unit_bp = 5552
         Float ref_units = 6
@@ -27,12 +30,14 @@ workflow EstimateKIV2CopyNumber {
 
         String utils_docker
 
-        RuntimeAttr? runtime_attr_extract
+        RuntimeAttr? runtime_attr_bin
         RuntimeAttr? runtime_attr_merge
     }
 
     parameter_meta {
-        binned_coverage_files: "Per-sample binned coverage, one file per sample, same order as sample_ids; the GATK read-counts TSV written by CreateSampleReadCounts (CONTIG START END COUNT, '@' header lines), optionally gzipped. Any bin size."
+        per_base_beds: "Per-sample mosdepth per-base coverage, one bgzipped BED per sample, same order as sample_ids. Run mosdepth without -Q: the reference KIV-2 copies are near identical, so a MAPQ filter removes the signal."
+        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each per-base BED, same order"
+        bin_size: "Width of the bins the window is reduced to, each bin the median of its per-base depths"
         lpa_region: "LPA gene, 1-based inclusive; GRCh38 default"
         kiv2_region: "KIV-2 repeat array, 1-based inclusive; GRCh38 default, the interval the DRAGEN LPA caller counts over"
         kiv2_array_region: "The ref_units reference units themselves, 1-based inclusive, used for the area estimate; GRCh38 default is six units of unit_bp from the first unit at chr6:160613619"
@@ -42,29 +47,31 @@ workflow EstimateKIV2CopyNumber {
         edge_margin_bp: "Bins within this distance of a KIV-2 boundary are left out of both the repeat and the baseline, so partially overlapping bins do not pull either one"
     }
 
-    scatter (i in range(length(binned_coverage_files))) {
-        call ExtractRegionAndEstimate {
+    scatter (i in range(length(per_base_beds))) {
+        call BinRegionAndEstimate {
             input:
-                binned_coverage = binned_coverage_files[i],
+                per_base_bed = per_base_beds[i],
+                per_base_bed_idx = per_base_bed_idxs[i],
                 sample_id = sample_ids[i],
                 prefix = prefix + "." + sample_ids[i],
                 lpa_region = lpa_region,
                 kiv2_region = kiv2_region,
                 kiv2_array_region = kiv2_array_region,
+                bin_size = bin_size,
                 flank_bp = flank_bp,
                 unit_bp = unit_bp,
                 ref_units = ref_units,
                 edge_margin_bp = edge_margin_bp,
                 docker = utils_docker,
-                runtime_attr_override = runtime_attr_extract
+                runtime_attr_override = runtime_attr_bin
         }
     }
 
     call MergeEstimates {
         input:
-            estimates = ExtractRegionAndEstimate.estimate,
-            unit_tables = ExtractRegionAndEstimate.unit_profile,
-            region_tables = ExtractRegionAndEstimate.region_coverage,
+            estimates = BinRegionAndEstimate.estimate,
+            unit_tables = BinRegionAndEstimate.unit_profile,
+            region_tables = BinRegionAndEstimate.region_coverage,
             prefix = prefix,
             docker = utils_docker,
             runtime_attr_override = runtime_attr_merge
@@ -77,14 +84,16 @@ workflow EstimateKIV2CopyNumber {
     }
 }
 
-task ExtractRegionAndEstimate {
+task BinRegionAndEstimate {
     input {
-        File binned_coverage
+        File per_base_bed
+        File per_base_bed_idx
         String sample_id
         String prefix
         String lpa_region
         String kiv2_region
         String kiv2_array_region
+        Int bin_size
         Int flank_bp
         Int unit_bp
         Float ref_units
@@ -96,9 +105,12 @@ task ExtractRegionAndEstimate {
     command <<<
         set -euo pipefail
 
+        ln -s ~{per_base_bed} per_base.bed.gz
+        ln -s ~{per_base_bed_idx} per_base.bed.gz.~{sub(basename(per_base_bed_idx), ".*\\.", "")}
+
         python3 <<CODE
-import gzip
 import re
+import subprocess
 import sys
 from statistics import median
 
@@ -119,25 +131,40 @@ unit_bp = ~{unit_bp}
 ref_units = ~{ref_units}
 win_start, win_end = lpa_start - flank, lpa_end + flank
 
-path = "~{binned_coverage}"
-opener = gzip.open if path.endswith(".gz") else open
-rows = []
-with opener(path, "rt") as fh:
-    for line in fh:
-        if line.startswith("@") or line.startswith("CONTIG") or line.startswith("#"):
-            continue
-        f = line.rstrip("\n").split("\t")
-        if f[0] != chrom:
-            continue
-        start, end = int(f[1]), int(f[2])
-        if end < win_start or start > win_end:
-            continue
-        rows.append((start, end, float(f[3])))
+bin_bp = ~{bin_size}
 
-if not rows:
-    sys.exit("no bins of %s in %s:%d-%d" % (path, chrom, win_start, win_end))
-rows.sort()
-bin_bp = int(median([e - s + 1 for s, e, _ in rows]))
+def weighted_median(pairs):
+    """Median depth of a stretch of bases given as (depth, number of bases) runs."""
+    pairs.sort()
+    half = sum(n for _, n in pairs) / 2.0
+    seen = 0
+    for depth, n in pairs:
+        seen += n
+        if seen >= half:
+            return depth
+    return pairs[-1][0]
+
+# mosdepth per-base BED is bgzipped and indexed, so only the window is read: chrom, 0-based start, end exclusive,
+# depth, one row per run of constant depth. Bins are anchored at multiples of bin_bp, the way CreateCohortDepthFiles
+# bins the same files, and each bin is the median of its per-base depths.
+text = subprocess.run(["tabix", "per_base.bed.gz", "%s:%d-%d" % (chrom, win_start, win_end)],
+                      check=True, capture_output=True, text=True).stdout
+runs = {}
+for line in text.splitlines():
+    f = line.split("\t")
+    start, end, depth = int(f[1]), int(f[2]), float(f[3])
+    start, end = max(start, win_start - 1), min(end, win_end)
+    pos = start
+    while pos < end:
+        b = pos // bin_bp
+        stop = min((b + 1) * bin_bp, end)
+        runs.setdefault(b, []).append((depth, stop - pos))
+        pos = stop
+
+if not runs:
+    sys.exit("no per-base coverage in %s:%d-%d" % (chrom, win_start, win_end))
+# 1-based inclusive bin coordinates, as the binned read-count tables carry them.
+rows = [(b * bin_bp + 1, (b + 1) * bin_bp, weighted_median(pairs)) for b, pairs in sorted(runs.items())]
 
 kiv2, local = [], []
 for start, end, depth in rows:
@@ -198,7 +225,7 @@ CODE
     RuntimeAttr default_attr = object {
         cpu_cores: 1,
         mem_gb: 4,
-        disk_gb: 2 * ceil(size(binned_coverage, "GB")) + 10,
+        disk_gb: ceil(size(per_base_bed, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
