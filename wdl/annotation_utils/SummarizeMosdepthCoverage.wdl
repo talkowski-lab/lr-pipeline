@@ -5,9 +5,9 @@ version 1.0
 # skipped):
 #   chrom  length  bases  mean  min  max
 # where 'bases' is the aligned sequence on that contig, so bases / length is its mean depth. The contig rows
-# are pooled into one genome-wide row, each contig weighted by its length: mean_depth is the bases-weighted
-# mean (total bases / total length) and median_depth is the length-weighted median of the per-contig means.
-# Runs on one sample, so the outputs map straight back onto that sample's table columns.
+# are pooled genome-wide, each contig weighted by its length: mean_depth is the bases-weighted mean (total
+# bases / total length) and median_depth is the length-weighted median of the per-contig means. Runs on one
+# sample and reports mean_depth, median_depth and n_contigs, which map straight onto that sample's columns.
 
 import "../utils/Structs.wdl"
 
@@ -26,9 +26,9 @@ workflow SummarizeMosdepthCoverage {
 
     parameter_meta {
         mosdepth_summaries: "This sample's mosdepth summary files, one per contig"
-        sample_id: "Sample ID, written into the coverage row"
+        sample_id: "Sample ID, named in the task's error messages"
         contigs: "Restrict the genome to these contigs; empty means every contig found in the summaries"
-        prefix: "Prefix for the output file"
+        prefix: "Prefix for the files the scalars are read from"
     }
 
     call SummarizeSampleCoverage {
@@ -42,11 +42,9 @@ workflow SummarizeMosdepthCoverage {
     }
 
     output {
-        File coverage_row = SummarizeSampleCoverage.coverage_row
-        Int n_contigs = SummarizeSampleCoverage.n_contigs
-        Float genome_length = SummarizeSampleCoverage.genome_length
         Float mean_depth = SummarizeSampleCoverage.mean_depth
         Float median_depth = SummarizeSampleCoverage.median_depth
+        Int n_contigs = SummarizeSampleCoverage.n_contigs
     }
 }
 
@@ -100,28 +98,19 @@ for depth, length in by_depth:
         median_depth = depth
         break
 
-with open("~{prefix}.coverage_row.tsv", "w") as out:
-    out.write("~{sample_id}\t%d\t%d\t%d\t%.2f\t%.2f\t%g\t%g\n"
-              % (len(rows), genome_length, total_bases, mean_depth, median_depth,
-                 min(r[3] for r in rows.values()), max(r[4] for r in rows.values())))
-with open("n_contigs.txt", "w") as out:
-    out.write("%d\n" % len(rows))
-# Float, not Int: a genome is over 2^31 bases and Cromwell's Int is 32-bit signed.
-with open("genome_length.txt", "w") as out:
-    out.write("%d\n" % genome_length)
-with open("mean_depth.txt", "w") as out:
+with open("~{prefix}.mean_depth.txt", "w") as out:
     out.write("%.2f\n" % mean_depth)
-with open("median_depth.txt", "w") as out:
+with open("~{prefix}.median_depth.txt", "w") as out:
     out.write("%.2f\n" % median_depth)
+with open("~{prefix}.n_contigs.txt", "w") as out:
+    out.write("%d\n" % len(rows))
 CODE
     >>>
 
     output {
-        File coverage_row = "~{prefix}.coverage_row.tsv"
-        Int n_contigs = read_int("n_contigs.txt")
-        Float genome_length = read_float("genome_length.txt")
-        Float mean_depth = read_float("mean_depth.txt")
-        Float median_depth = read_float("median_depth.txt")
+        Float mean_depth = read_float("~{prefix}.mean_depth.txt")
+        Float median_depth = read_float("~{prefix}.median_depth.txt")
+        Int n_contigs = read_int("~{prefix}.n_contigs.txt")
     }
 
     RuntimeAttr default_attr = object {
