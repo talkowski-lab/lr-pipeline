@@ -14,7 +14,7 @@ Inputs:
 - `File lps_tsv`: LPS TSV file output by the [`trgt-lps` tool](https://github.com/PacificBiosciences/trgt-lps), which contains information regarding the longest polymer sequence within each sample for each loci genotyped by TRGT.
 - `Array[String]? strip_info_fields`: Comma-separated list of `INFO` fields to remove from the input VCF prior to annotation.
 - `Int records_per_shard`: Number of variants to keep within a single shard during annotation.
-- `File par_bed`: From [references](references.md).
+- `File par_bed`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `af_annotated_vcf`: Annotated VCF.
@@ -76,8 +76,8 @@ Inputs:
 - `Boolean? rename_id_strip_chr_vcf`: Whether to strip the `chr` prefix when renaming evaluation variant IDs.
 - `Boolean? rename_id_strip_chr_vcf_truth`: Whether to strip the `chr` prefix when renaming SNV & indel truth variant IDs.
 - `Boolean? rename_id_strip_chr_vcf_sv_truth`: Whether to strip the `chr` prefix when renaming SV truth variant IDs.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_benchmark`: TSV mapping evaluation variants to their matched truth variants and match type.
@@ -97,8 +97,8 @@ Inputs:
 - `File vcf`: VCF to annotate.
 - `File vcf_idx`: Index for VCF to annotate.
 - `Array[String] contigs`: Contigs to annotate within the input VCF.
-- `File dbsnp_vcf`: From [references](references.md).
-- `File dbsnp_vcf_idx`: From [references](references.md).
+- `File dbsnp_vcf`: From [references](references.gnomAD_LR.md).
+- `File dbsnp_vcf_idx`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_dbsnp`: TSV mapping variants to their dbSNP identifiers.
@@ -124,8 +124,8 @@ Inputs:
 - `Int ins_breakpoint_window`: Breakpoint window, in bp, for matching insertions (default `200`).
 - `Float ins_reciprocal_overlap`: Minimum reciprocal overlap for matching insertions (default `0.0`).
 - `Float ins_size_similarity`: Minimum size similarity for matching insertions (default `0.5`).
-- `File dbvar_vcf`: From [references](references.md).
-- `File dbvar_vcf_idx`: From [references](references.md).
+- `File dbvar_vcf`: From [references](references.gnomAD_LR.md).
+- `File dbvar_vcf_idx`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_dbvar`: TSV mapping variants to their matched dbVar records.
@@ -139,7 +139,7 @@ Inputs:
 - `File vcf_idx`: Index for VCF to annotate.
 - `Array[String] contigs`: Contigs to annotate within the input VCF.
 - `Float trv_reciprocal_overlap`: Minimum reciprocal overlap between a call and a catalog locus to be matched (default `0.7`).
-- `File gnomad_tr_json`: From [references](references.md).
+- `File gnomad_tr_json`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_gnomad_str`: TSV mapping tandem-repeat calls to their gnomAD TR loci.
@@ -175,8 +175,8 @@ Inputs:
 - `Int min_tandem_repeat_length`: Minimum total tandem-repeat length for an indel to be flagged (default `9`).
 - `Int min_repeats`: Minimum number of repeats for an indel to be flagged (default `3`).
 - `Int min_repeat_unit_length`: Minimum repeat-unit length for an indel to be flagged (default `1`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_trs`: TSV of indels flagged as tandem repeats.
@@ -192,11 +192,11 @@ Inputs:
 - `Int? records_per_shard`: Number of variants to keep within a single shard during annotation.
 - `String annotate_in_silico_predictors_script`: Path to the Hail script that performs the lookups (defaults to the `lr-annotation` repository copy).
 - `String genome_build`: Genome build to annotate against (default `GRCh38`).
-- `String cadd_ht`: From [references](references.md).
-- `String pangolin_ht`: From [references](references.md).
-- `String phylop_ht`: From [references](references.md).
-- `String revel_ht`: From [references](references.md).
-- `String spliceai_ht`: From [references](references.md).
+- `String cadd_ht`: From [references](references.gnomAD_LR.md).
+- `String pangolin_ht`: From [references](references.gnomAD_LR.md).
+- `String phylop_ht`: From [references](references.gnomAD_LR.md).
+- `String revel_ht`: From [references](references.gnomAD_LR.md).
+- `String spliceai_ht`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_insilico`: TSV of per-variant in-silico predictor scores.
@@ -228,7 +228,7 @@ Inputs:
 - `Float del_reciprocal_overlap`: Minimum reciprocal overlap for a deletion to match a catalog locus (default `0.7`).
 - `Float del_sequence_similarity`: Minimum sequence similarity for a deletion to match a catalog locus (default `0.7`).
 - `Float del_size_similarity`: Minimum size similarity for a deletion to match a catalog locus (default `0.0`).
-- `File mei_catalog`: From [references](references.md).
+- `File mei_catalog`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_meds`: TSV of deletions identified as mobile element deletions.
@@ -266,7 +266,7 @@ Inputs:
 - `Float ins_sequence_similarity_{ALU,SVA,LINE,HERVK}`: Per-type minimum sequence similarity for matching (default `0.9`).
 - `Float ins_size_similarity_{ALU,SVA,LINE,HERVK}`: Per-type minimum size similarity for matching (default `0.9`).
 - `Int ins_min_shared_samples_{ALU,SVA,LINE,HERVK}`: Per-type minimum number of shared samples for matching (default `0`).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_palmer`: TSV of insertions annotated with their PALMER `ME_TYPE`.
@@ -280,9 +280,9 @@ Inputs:
 - `File vcf_idx`: Index for VCF to annotate.
 - `Array[String] contigs`: Contigs to annotate within the input VCF.
 - `Int? records_per_shard`: Number of variants to keep within a single shard during annotation.
-- `File simple_repeats_bed`: From [references](references.md).
-- `File seg_dup_bed`: From [references](references.md).
-- `File repeat_masked_bed`: From [references](references.md).
+- `File simple_repeats_bed`: From [references](references.gnomAD_LR.md).
+- `File seg_dup_bed`: From [references](references.gnomAD_LR.md).
+- `File repeat_masked_bed`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_region`: TSV of per-variant genomic-region assignments.
@@ -309,13 +309,13 @@ Inputs:
 - `File vcf_idx`: Index for VCF to annotate.
 - `Array[String] contigs`: Contigs to annotate within the input VCF.
 - `Int? records_per_shard`: Number of variants to keep within a single shard during annotation.
-- `File vntr_bed`: From [references](references.md).
-- `File exons_bed`: From [references](references.md).
-- `File repeats_bed`: From [references](references.md).
-- `File mei_fa`: From [references](references.md).
-- `Array[File] mei_fa_indices`: From [references](references.md).
-- `File ref_fa`: From [references](references.md).
-- `Array[File] ref_fa_indices`: From [references](references.md).
+- `File vntr_bed`: From [references](references.gnomAD_LR.md).
+- `File exons_bed`: From [references](references.gnomAD_LR.md).
+- `File repeats_bed`: From [references](references.gnomAD_LR.md).
+- `File mei_fa`: From [references](references.gnomAD_LR.md).
+- `Array[File] mei_fa_indices`: From [references](references.gnomAD_LR.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `Array[File] ref_fa_indices`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_svan`: TSV of SVAN annotations.
@@ -333,8 +333,8 @@ Inputs:
 - `Array[String] contigs`: Contigs to annotate within the input VCF.
 - `Int min_length`: Minimum length for a variant to be treated as an SV and annotated.
 - `Int? records_per_shard`: Number of variants to keep within a single shard during annotation.
-- `File coding_gtf`: From [references](references.md).
-- `File noncoding_bed`: From [references](references.md).
+- `File coding_gtf`: From [references](references.gnomAD_LR.md).
+- `File noncoding_bed`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_svannotate`: TSV of SVAnnotate functional-effect annotations.
@@ -359,11 +359,11 @@ Inputs:
 - `Boolean get_chromosome_sizes`: Whether to compute chromosome sizes (default `false`).
 - `Boolean split_by_chromosome`: Whether to scatter the VCF by chromosome (default `false`).
 - `Boolean split_into_shards`: Whether to scatter the VCF into fixed-size shards (default `false`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
-- `File ref_fa_gz`: bgzipped `ref_fa`, from [references](references.md).
-- `File ref_fai_gz`: Index for `ref_fa_gz`, from [references](references.md).
-- `File ref_vep_cache`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
+- `File ref_fa_gz`: bgzipped `ref_fa`, from [references](references.gnomAD_LR.md).
+- `File ref_fai_gz`: Index for `ref_fa_gz`, from [references](references.gnomAD_LR.md).
+- `File ref_vep_cache`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_vep`: TSV of VEP functional-effect annotations.
@@ -377,7 +377,7 @@ Inputs:
 - `File vcf_idx`: Index for VCF to annotate.
 - `Array[String] contigs`: Contigs to annotate within the input VCF.
 - `Int? records_per_shard`: Number of variants to keep within a single shard during annotation.
-- `File seqrepo_tar`: From [references](references.md).
+- `File seqrepo_tar`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_vrs`: TSV of per-variant VRS attributes (`VRS_Allele_IDs`, `VRS_Error`, `VRS_Starts`, `VRS_Ends`, `VRS_States`, `VRS_Lengths`, `VRS_RepeatSubunitLengths`).
@@ -595,7 +595,7 @@ Inputs:
 - `Int window_size`: Size, in bp, of each genomic window.
 - `Int bin_size`: Size, in bp, of each coverage bin within a window.
 - `Array[Int] thresholds`: Coverage thresholds at which to count bins as covered.
-- `File ref_fai`: From [references](references.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `binned_coverage_tsv`: Binned coverage matrix across the cohort.
@@ -633,7 +633,7 @@ Inputs:
 - `Array[String] contigs`: Contigs over which to bin read counts.
 - `Int bin_size`: Size, in bp, of each read-count bin.
 - `String sample_id`: ID of the sample being processed.
-- `File ref_dict`: From [references](references.md).
+- `File ref_dict`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `binned_read_counts`: Binned read-counts file for the sample.
@@ -855,8 +855,8 @@ Inputs:
 - `Int min_sv_length`: Length boundary separating SNVs/indels from SVs (default `50`).
 - `File? swap_samples_snv_indel`: Sample-ID swap map applied to the SNV/indel VCF.
 - `File? swap_samples_sv`: Sample-ID swap map applied to the SV VCF.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `integrated_vcf`: Integrated cohort VCF.
@@ -883,8 +883,8 @@ Inputs:
 - `Float truvari_size_similarity`: Minimum size similarity for merging non-TR variants (default `0.7`).
 - `Int size_min`: Minimum variant size to merge (default `20`).
 - `Int size_max`: Maximum variant size to merge (default `50000`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `merged_vcf`: Merged VCF.
@@ -971,8 +971,8 @@ Inputs:
 - `File? sample_renaming_tsv`: TSV mapping sample IDs to renamed IDs prior to QC.
 - `Array[Array[String]]? site_level_comparison_datasets`: Site-level datasets to benchmark the callset against.
 - `Array[Array[String]]? sample_level_comparison_datasets`: Sample-level datasets to benchmark the callset against.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `sv_vcf_qc_output`: Tarball of the QC plots and metrics.
@@ -1245,8 +1245,8 @@ Inputs:
 - `Int? trgt_max_catalog_length`: Maximum catalog length retained when filtering the TRGT VCF.
 - `String? hiphase_extra_args`: Additional arguments passed to HiPhase.
 - `Boolean run_haplotagging`: Whether to also haplotag the BAM (default `false`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `hiphase_vcf`: Phased VCF.
@@ -1268,8 +1268,8 @@ Inputs:
 - `Array[String] contigs`: Contigs to process.
 - `Boolean merge_trgt`: Whether to additionally merge the TRGT tandem-repeat calls separately.
 - `String merge_args`: Arguments controlling the VCF merge (default `--merge id`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `hiphase_merged_integrated_vcf`: Merged integrated cohort VCF.
@@ -1291,10 +1291,10 @@ Inputs:
 - `File? swap_samples`: Sample-ID swap map applied to the cohort VCF.
 - `String merge_args`: Arguments controlling the per-sample genotype merge (default `--merge id`).
 - `String kanpig_params`: Parameters passed to Kanpig (default `--neighdist 500 --gpenalty 0.04 --hapsim 0.97`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
-- `File ploidy_bed_male`: From [references](references.md).
-- `File ploidy_bed_female`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
+- `File ploidy_bed_male`: From [references](references.gnomAD_LR.md).
+- `File ploidy_bed_female`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `sv_kanpig_vcf`: Regenotyped (processed) cohort VCF.
@@ -1322,9 +1322,9 @@ Inputs:
 - `Array[String]? allosomal_contigs`: Contigs treated as allosomal.
 - `Int maximum_number_events_per_sample`: Maximum number of events permitted per sample (default `1000`).
 - The workflow additionally exposes numerous optional gCNV model and contig-ploidy hyperparameters, prefixed `gcnv_` and `ploidy_`, that tune the underlying GATK tasks.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
-- `File ref_dict`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
+- `File ref_dict`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotated_intervals`: Intervals annotated with GC content and tracks.
@@ -1349,8 +1349,8 @@ This tool generates CpG methylation pileups from a haplotagged BAM using [pb-CpG
 Inputs:
 - `File bam`: Haplotagged aligned reads.
 - `File bai`: Index for `bam`.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `cpg_combined_bed`: Combined methylation pileup BED.
@@ -1371,8 +1371,8 @@ Inputs:
 - `String where_to_save`: Output directory to which the aligned assemblies are saved.
 - `String minimap_flags`: Parameters to use when running Minimap2 (default `-a -x asm20 --cs --eqx`).
 - `Int minimap_threads`: Number of alignment threads (default `32`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `minimap_assembled_bam_mat`: Aligned maternal-assembly BAM.
@@ -1416,8 +1416,8 @@ Inputs:
 - `Array[File]? override_palmer_tsd_reads_pat`: Optional PALMER TSD reads for paternal haplotype, causing the workflow to bypass its execution.
 - `Array[File]? override_palmer_calls_mat`: Optional PALMER calls for maternal haplotype, causing the workflow to bypass its execution.
 - `Array[File]? override_palmer_tsd_reads_mat`: Optional PALMER TSD reads for maternal haplotype, causing the workflow to bypass its execution.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `palmer_pat_calls`: Raw PALMER calls for the paternal haplotype, per MEI type.
@@ -1446,8 +1446,8 @@ Inputs:
 - `String sample`: ID of the sample being processed.
 - `String mode`: PALMER run mode.
 - `Array[String] mei_types`: MEI modes to run PALMER in - a subset of `ALU`, `SVA`, `LINE` or `HERVK`.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `palmer_calls`: Raw PALMER calls, per MEI type.
@@ -1509,9 +1509,9 @@ Inputs:
 - `File bam`: Aligned reads.
 - `File bai`: Index for aligned reads.
 - `String sex`: Sex of sample (one of `M` or `F`).
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
-- `File repeat_catalog_trgt`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
+- `File repeat_catalog_trgt`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `trgt_vcf`: TRGT tandem-repeat genotype VCF.
@@ -1541,8 +1541,8 @@ Inputs:
 - `Int max_length`: Maximum insertion length to remap.
 - `Int mm2_threshold`: Minimum minimap2 alignment score to flag an insertion.
 - `Float cov_threshold`: Minimum alignment coverage to flag an insertion.
-- `File ref_fa`: From [references](references.md).
-- `Array[File] ref_bwa_indices`: BWA indices for `ref_fa`, from [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `Array[File] ref_bwa_indices`: BWA indices for `ref_fa`, from [references](references.gnomAD_LR.md).
 
 Outputs:
 - `annotations_tsv_remap`: TSV of insertion remap results.
@@ -1579,7 +1579,7 @@ Inputs:
 - `String? mode`: vcfdist evaluation mode.
 - `Float? threshold`: vcfdist matching threshold.
 - `String? vcfdist_args`: Additional arguments passed to vcfdist.
-- `File ref_fa`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `vcfdist_phasing_summary_tsv`: Per-contig phasing summaries.
@@ -1604,7 +1604,7 @@ Inputs:
 - `Array[String] contigs`: Contigs to evaluate.
 - `Array[String]? subset_samples`: Samples to restrict the evaluation to.
 - `String? vcfdist_args`: Additional arguments passed to vcfdist.
-- `File ref_fa`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `vcfdist_phasing_summary_tsv`: Cohort phasing summary.
@@ -1625,8 +1625,8 @@ Inputs:
 - `File phased_vcf_idx`: Index for `phased_vcf`.
 - `Array[String] contigs`: Contigs to process.
 - `String? extra_args`: Additional arguments passed to WhatsHap.
-- `File ref_fa`: From [references](references.md).
-- `File ref_fai`: From [references](references.md).
+- `File ref_fa`: From [references](references.gnomAD_LR.md).
+- `File ref_fai`: From [references](references.gnomAD_LR.md).
 
 Outputs:
 - `haplotagged_bam`: Haplotagged BAM.

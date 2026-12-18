@@ -1,7 +1,7 @@
-# Depth Pipeline
+# Pipeline - lrGS depth
 This document organizes the read-depth workflows of the long-read CNV work into one numbered pipeline, from raw
 alignments through per-base coverage, binned matrices and depth CNV calling. It is the depth-side companion to
-[pipeline.md](pipeline.md).
+[pipeline.gnomAD_LR.md](pipeline.gnomAD_LR.md).
 
 Workflows are numbered `LR_depth_NN`. The number is the pipeline position, not part of the WDL name: it is the
 name to give the **Terra method configuration**, so the workflow list in
@@ -44,7 +44,7 @@ Everything runs in the workspace above, on the `LR_sample_30x` table (292 sample
 ## 1. Per-Sample Coverage
 Every downstream step reads from the per-base coverage produced once here.
 
-**LR_depth_01 - [MosDepth](../wdl/tools/MosDepth.wdl)** ([docs](workflows.md#mosdepth))
+**LR_depth_01 - [MosDepth](../wdl/tools/MosDepth.wdl)** ([docs](workflow.gnomAD_LR.md#mosdepth))
 Runs mosdepth on the 30x aligned reads, one task per contig (`single_contig = true`), writing the per-base
 depth BED, its index and the per-contig summary. **Run without a MAPQ cut** (`-Q 0`): near-identical reference
 copies in segmental duplications carry low MAPQ, and filtering them silently erases depth exactly where the CNV
@@ -125,7 +125,7 @@ Two callers run on the cohort matrix and are merged.
 Fixed-width interval list over the requested contigs at one `bin_size`, the interval set gCNV is trained and
 called on. Run once per bin size.
 
-**LR_depth_08 - [LongReadCNVs](../wdl/tools/LongReadCNVs.wdl)** ([docs](workflows.md#longreadcnvs))
+**LR_depth_08 - [LongReadCNVs](../wdl/tools/LongReadCNVs.wdl)** ([docs](workflow.gnomAD_LR.md#longreadcnvs))
 GATK gCNV on long-read depth: preprocessing, contig ploidy, cohort or case model, calling and postprocessing,
 against `intervals` (LR_depth_07), the per-sample counts (LR_depth_03) and the cohort matrix and medians
 (LR_depth_04). The parameter sweep behind the current settings is in the `gcnvopt_*` submissions.

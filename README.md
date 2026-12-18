@@ -42,10 +42,13 @@ archive/             # Deprecated workflows, scripts, and dockerfiles
 
 
 ## Documentation
-- [Annotations](docs/annotations.md) - VCF INFO fields, FORMAT fields and filter definitions.
-- [Cohort](docs/cohort.md) - sample cohorts, sizes and metadata sources.
-- [Conventions](docs/conventions.md) - WDL, Python and codebase conventions.
-- [Pipeline](docs/pipeline.md) - end-to-end pipeline description covering callset generation, preprocessing and annotation.
-- [Depth Pipeline](docs/depth_pipeline.md) - numbered read-depth pipeline (LR_depth_01 ...), from mosdepth per-base coverage through binned matrices to depth CNV calling.
-- [References](docs/references.md) - all reference files and their GCS locations.
-- [Workflows](docs/workflows.md) - annotation workflows, annotation utilities and tool wrappers with inputs and outputs.
+Project-specific documents carry the project in their name: `gnomAD_LR` for the gnomAD long-read callsets,
+`lrGS_depth` for the long-read read-depth / CNV work.
+
+- [Pipeline (gnomAD_LR)](docs/pipeline.gnomAD_LR.md) - end-to-end pipeline description covering callset generation, preprocessing and annotation.
+- [Workflows (gnomAD_LR)](docs/workflow.gnomAD_LR.md) - annotation workflows, annotation utilities and tool wrappers with inputs and outputs.
+- [Annotations (gnomAD_LR)](docs/annotations.gnomAD_LR.md) - VCF INFO fields, FORMAT fields and filter definitions.
+- [Cohort (gnomAD_LR)](docs/cohort.gnomAD_LR.md) - sample cohorts, sizes and metadata sources.
+- [References (gnomAD_LR)](docs/references.gnomAD_LR.md) - all reference files and their GCS locations.
+- [Pipeline (lrGS_depth)](docs/pipeline.lrGS_depth.md) - numbered read-depth pipeline (LR_depth_01 ...), from mosdepth per-base coverage through binned matrices to depth CNV calling.
+- [Conventions](docs/conventions.md) - WDL, Python and codebase conventions (repo-wide, not project-specific).
