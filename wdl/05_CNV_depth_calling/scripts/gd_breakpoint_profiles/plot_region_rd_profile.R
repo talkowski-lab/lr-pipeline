@@ -35,6 +35,8 @@ opt <- parse_args(OptionParser(
         make_option("--width", type = "double", default = 11, help = "width of one column, inches [%default]"),
         make_option("--row-height", dest = "row_height", type = "double", default = 7,
                     help = "height of one region row, inches [%default]"),
+        make_option("--rows-per-page", dest = "rows_per_page", type = "integer", default = 0,
+                    help = "region rows per PDF page; 0 puts every region on one tall page [%default]"),
         make_option(c("-o", "--out"), help = "output PDF [required]"))))
 for (k in c("matrix", "regions", "out")) if (is.null(opt[[k]])) stop("--", k, " is required (-h for help)")
 
@@ -179,9 +181,35 @@ rg <- fread(opt$regions)
 miss <- setdiff(c("chrom", "start", "end", "ID"), names(rg))
 if (length(miss)) stop("--regions needs a header line with chrom, start, end, ID; missing: ",
                        paste(miss, collapse = ", "))
+sub <- sprintf(paste0("grey: one sample%s   black: cohort median   red dotted: region ends%s\n",
+                      "gene track: exons as boxes on the transcript line   SD track: segmental duplications"),
+               if (is.null(medians)) " (raw depth)" else " (depth / sample median x 2)",
+               if (opt$flank > 0) sprintf("   %.0f kb flank shaded", opt$flank / 1e3) else "")
 panels <- list()
 heights <- NULL
 n_rows <- 0
+page_rows <- 0
+pages <- 0
+ncol <- length(mats)
+
+open_device <- function(h) {
+    dir.create(dirname(opt$out), showWarnings = FALSE, recursive = TRUE)
+    if (capabilities("aqua")) quartz(type = "pdf", file = opt$out, width = opt$width * ncol, height = h) else
+        cairo_pdf(filename = opt$out, width = opt$width * ncol, height = h, onefile = TRUE)
+}
+
+# One page of region rows drawn and dropped, so only a page's worth of data is ever held.
+flush_page <- function() {
+    print(wrap_plots(panels, ncol = ncol, heights = heights) +
+          plot_annotation(title = opt$title, subtitle = sub,
+                          theme = theme(plot.title = element_text(size = 24, family = font),
+                                        plot.subtitle = element_text(size = 15, family = font))))
+    panels <<- list()
+    heights <<- NULL
+    page_rows <<- 0
+    pages <<- pages + 1
+    gc()
+}
 for (i in seq_len(nrow(rg))) {
     r <- rg[i]
     win <- c(r$start - opt$flank, r$end + opt$flank)
@@ -221,22 +249,19 @@ for (i in seq_len(nrow(rg))) {
     }
     heights <- c(heights, 1.3, 0.35, 4)
     n_rows <- n_rows + 1
+    page_rows <- page_rows + 1
+    if (opt$rows_per_page > 0) {
+        if (pages == 0) open_device(opt$row_height * opt$rows_per_page + 1.4)
+        if (page_rows == opt$rows_per_page) flush_page()
+    }
 }
 if (!n_rows) stop("no region had data in any matrix")
 
-ncol <- length(mats)
-sub <- sprintf(paste0("grey: one sample%s   black: cohort median   red dotted: region ends%s\n",
-                      "gene track: exons as boxes on the transcript line   SD track: segmental duplications"),
-               if (is.null(medians)) " (raw depth)" else " (depth / sample median x 2)",
-               if (opt$flank > 0) sprintf("   %.0f kb flank shaded", opt$flank / 1e3) else "")
-dir.create(dirname(opt$out), showWarnings = FALSE, recursive = TRUE)
-w <- opt$width * ncol
-h <- opt$row_height * n_rows + 1.4
-if (capabilities("aqua")) quartz(type = "pdf", file = opt$out, width = w, height = h) else
-    cairo_pdf(filename = opt$out, width = w, height = h)
-print(wrap_plots(panels, ncol = ncol, heights = heights) +
-      plot_annotation(title = opt$title, subtitle = sub,
-                      theme = theme(plot.title = element_text(size = 24, family = font),
-                                    plot.subtitle = element_text(size = 15, family = font))))
+if (opt$rows_per_page > 0) {
+    if (page_rows > 0) flush_page()
+} else {
+    open_device(opt$row_height * n_rows + 1.4)
+    flush_page()
+}
 invisible(dev.off())
-cat(n_rows, "regions x", ncol, "matrices ->", opt$out, "\n")
+cat(n_rows, "regions x", ncol, "matrices on", pages, "page(s) ->", opt$out, "\n")

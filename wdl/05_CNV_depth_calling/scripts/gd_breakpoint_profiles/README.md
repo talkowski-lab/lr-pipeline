@@ -58,7 +58,9 @@ Cohort read-depth profile per region straight from a cohort RD matrix (`#Chr Sta
 gene-structure track and a segmental-duplication track stacked above each depth panel. One column of panels per
 matrix, so a long-read and a short-read cohort sit side by side; one row per region. Depth becomes copy number
 with each sample's median coverage (`cn = depth / median x 2`) when `--median-cov` is given, and `--min-depth`
-then drops samples whose coverage is below the cutoff. This is the script `PlotRegionDepthProfiles.wdl` runs; the
+then drops samples whose coverage is below the cutoff. `--rows-per-page` splits the output into pages of N
+region rows and frees each page as it is written, which is what keeps memory flat over a long region list; the
+default of 0 puts every region on one tall page. This is the script `PlotRegionDepthProfiles.wdl` runs; the
 image's copy at `/opt/gd_scripts/plot_region_rd_profile.R` is the default, and the workflow's optional
 `plot_script` input overrides it.
 
