@@ -29,7 +29,7 @@ Steps:
 
 Inputs: `vcfs` / `vcf_idxs`, `gene_list` (one gene per line, or a TSV with a `gene` column), `prefix`, `gtf`
 (any GENCODE / Ensembl GTF with `gene` rows; use a full annotation so non-coding genes and pseudogenes are found),
-`flank`, `min_sv_length` (50), `vep_info_field` (CSQ), `genome_build` (GRCh38); needed only when the step runs:
+`flank`, `min_sv_length` (50), `vep_info_field` (CSQ); VEP runs with `--assembly GRCh38` (matches the GRCh38 cache); needed only when the step runs:
 `ref_vep_cache` (VEP cache tarball, merged), `ref_fa` / `ref_fai`, `vep_docker` (e.g. the repo's VEPHail image),
 `svannotate_noncoding_bed`, `svannotate_coding_gtf` (defaults to `gtf`; SVAnnotate needs a protein-coding GTF with
 transcripts / CDS), `gatk_docker`; `utils_docker` (bcftools, tabix, pysam, gcloud).

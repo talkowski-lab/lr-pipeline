@@ -14,7 +14,6 @@ workflow TGA01_ExtractTargetGeneVariants {
         Int flank = 50000
         Int min_sv_length = 50
         String vep_info_field = "CSQ"
-        String genome_build = "GRCh38"
 
         File gtf
         File? svannotate_coding_gtf
@@ -99,7 +98,6 @@ workflow TGA01_ExtractTargetGeneVariants {
                     ref_fa = select_first([ref_fa]),
                     ref_fai = select_first([ref_fai]),
                     vep_info_field = vep_info_field,
-                    genome_build = genome_build,
                     prefix = "~{input_prefix}.vep",
                     docker = select_first([vep_docker]),
                     runtime_attr_override = runtime_attr_run_vep
@@ -484,7 +482,6 @@ task RunVep {
         File ref_fa
         File ref_fai
         String vep_info_field
-        String genome_build
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
@@ -509,7 +506,7 @@ task RunVep {
             --minimal \
             --merged \
             --flag_pick \
-            --assembly ~{genome_build} \
+            --assembly GRCh38 \
             --fasta ~{ref_fa} \
             --dir_cache $(pwd)/cache \
             --fork ~{select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])} \
