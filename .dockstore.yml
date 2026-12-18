@@ -923,6 +923,17 @@ workflows:
 
   # Analysis Workflows
   - subclass: WDL
+    name: Step01_ExtractTargetGeneVariants
+    primaryDescriptorPath: /wdl/08_target_gene_analyses/Step01_ExtractTargetGeneVariants.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: ReadRepeatMethylation
     primaryDescriptorPath: /wdl/04_methylation_analyses/ReadRepeatMethylation.wdl
     publish: true
