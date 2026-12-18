@@ -22,7 +22,7 @@ Everything runs in the workspace above, on the `LR_sample_30x` table (292 sample
 | # | Workflow | Level | In | Out |
 |---|---|---|---|---|
 | LR_depth_01 | MosDepth | sample | BAM | per-base BED + summary, per contig |
-| LR_depth_02 | SummarizeMosdepthCoverage | sample | per-contig summaries | genome mean / median depth |
+| LR_depth_02 | SummarizeMosdepthCoverage | cohort | per-contig summaries | genome mean / median depth per sample |
 | LR_depth_03 | CreateSampleReadCounts | sample | per-base BEDs | binned counts at one bin size |
 | LR_depth_04 | CreateCohortDepthFiles | cohort | per-base BEDs | cohort RD matrix + median coverage + ploidy |
 | LR_depth_05 | CreateRegionDepthMatrix | cohort | per-base BEDs + regions | RD matrix over target regions only |
@@ -56,15 +56,16 @@ work needs it. Outputs land in `LR_sample_30x` as `mosdepth_per_base` (24-elemen
 into the single `mosdepth_per_base_combined` + `_idx`.
 
 **LR_depth_02 - [SummarizeMosdepthCoverage](../wdl/annotation_utils/SummarizeMosdepthCoverage.wdl)**
-Runs on **one sample**, pooling its per-contig summary files into a genome-wide `mean_depth` and
-`median_depth`, each contig weighted by its length. In a summary file `bases` is the aligned sequence on that
-contig, so `mean_depth` is total bases / total length; `median_depth` sorts the per-contig means and takes the
-one whose running length crosses half the genome, which makes it a median **across contigs**, not across
-bases. The `total` and `<contig>_region` rows are skipped and a repeated contig counted once. Pass `contigs`
-to restrict the genome to the autosomes when comparing samples of different karyotype. The config runs on
-`LR_sample_15x` / `LR_sample_30x` with `this.mosdepth_summary` and writes `mean_depth`, `median_depth` and
-`n_contigs` back onto that sample's columns. Those three are the only outputs, so a run adds three columns
-and no files.
+Pools each sample's per-contig summary files into a genome-wide `mean_depth` and `median_depth`, each contig
+weighted by its length, and writes one cohort table `sample, mean_depth, median_depth, n_contigs`. In a
+summary file `bases` is the aligned sequence on that contig, so `mean_depth` is total bases / total length;
+`median_depth` sorts the per-contig means and takes the one whose running length crosses half the genome,
+which makes it a median **across contigs**, not across bases. The `total` and `<contig>_region` rows are
+skipped and a repeated contig counted once. `n_contigs` is the check that matters: a sample short a contig has
+a shorter genome and a mean not comparable with the rest of the cohort. Pass `contigs` to restrict the genome
+to the autosomes when comparing samples of different karyotype. The per-sample work is sub-second, so samples
+are handled `batch_size` at a time on one VM (default 200) rather than one VM each - at 10,000 samples that is
+50 jobs instead of 10,000, and the VM is the entire cost.
 
 **LR_depth_03 - [CreateSampleReadCounts](../wdl/annotation_utils/CreateSampleReadCounts.wdl)**
 Per-sample binned depth at one `bin_size`, sorted against `ref_dict`. Run once per bin size in use - 100 bp for
@@ -193,8 +194,11 @@ example built from the public GATK-SV 1KGP reference panel.
    which `xz_analyses` still carries under the old names. The Dockstore configs follow suit
    (`CreateSampleReadCounts` @ `main`, `BinDepthWindows` @ `xz_analyses`). Merging `xz_analyses` into `main`
    would put the whole pipeline on one branch.
-4. **Method configs.** LR_depth_02 has no config in the workspace yet; it needs one on `LR_sample_30x` with
-   `this.mosdepth_summary` as input and `mean_depth` / `median_depth` written back to table columns.
+4. **Method configs.** The LR_depth_02 configs (`LR_depth_02_SummarizeMosdepthCoverage` on `LR_sample_15x`,
+   `_30x` on `LR_sample_30x`) were built against the per-sample form of the workflow and need rebuilding on a
+   sample set now that it batches: inputs `this.LR_sample_NNx s.mosdepth_summary` and `...NNx_id`, output the
+   single `coverage_summary_table`. Both tables already carry `mosdepth_mean_depth`, `mosdepth_median_depth`
+   and `mosdepth_n_contigs` from the per-sample runs of 2026-12-18.
 5. **Renaming.** Done on 2026-12-18: all 29 depth configs in the workspace were renamed in place to
    `LR_depth_NN_<WorkflowName>`, so the Terra workflow list now sorts into run order. `Automop`, `Sawfish` and
    `HiFiCNV` are not part of this pipeline and kept their names. Terra renames configs in place, so no config
