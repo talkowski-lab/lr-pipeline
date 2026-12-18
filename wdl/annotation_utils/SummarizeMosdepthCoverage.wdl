@@ -44,7 +44,7 @@ workflow SummarizeMosdepthCoverage {
     output {
         File coverage_row = SummarizeSampleCoverage.coverage_row
         Int n_contigs = SummarizeSampleCoverage.n_contigs
-        Int genome_length = SummarizeSampleCoverage.genome_length
+        Float genome_length = SummarizeSampleCoverage.genome_length
         Float mean_depth = SummarizeSampleCoverage.mean_depth
         Float median_depth = SummarizeSampleCoverage.median_depth
     }
@@ -106,6 +106,7 @@ with open("~{prefix}.coverage_row.tsv", "w") as out:
                  min(r[3] for r in rows.values()), max(r[4] for r in rows.values())))
 with open("n_contigs.txt", "w") as out:
     out.write("%d\n" % len(rows))
+# Float, not Int: a genome is over 2^31 bases and Cromwell's Int is 32-bit signed.
 with open("genome_length.txt", "w") as out:
     out.write("%d\n" % genome_length)
 with open("mean_depth.txt", "w") as out:
@@ -118,7 +119,7 @@ CODE
     output {
         File coverage_row = "~{prefix}.coverage_row.tsv"
         Int n_contigs = read_int("n_contigs.txt")
-        Int genome_length = read_int("genome_length.txt")
+        Float genome_length = read_float("genome_length.txt")
         Float mean_depth = read_float("mean_depth.txt")
         Float median_depth = read_float("median_depth.txt")
     }

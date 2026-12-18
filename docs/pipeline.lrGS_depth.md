@@ -64,6 +64,7 @@ bases. The `total` and `<contig>_region` rows are skipped and a repeated contig 
 to restrict the genome to the autosomes when comparing samples of different karyotype. The config runs on
 `LR_sample_30x` with `this.mosdepth_summary` and writes `mean_depth`, `median_depth`, `n_contigs` and
 `genome_length` back onto that sample's columns; `coverage_row` is the same numbers as a one-line TSV.
+`genome_length` is a `Float` because a genome is over 2^31 bases and Cromwell's `Int` is 32-bit signed.
 
 **LR_depth_03 - [CreateSampleReadCounts](../wdl/annotation_utils/CreateSampleReadCounts.wdl)**
 Per-sample binned depth at one `bin_size`, sorted against `ref_dict`. Run once per bin size in use - 100 bp for
