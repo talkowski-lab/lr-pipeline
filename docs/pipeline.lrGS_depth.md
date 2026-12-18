@@ -3,10 +3,12 @@ This document organizes the read-depth workflows of the long-read CNV work into 
 alignments through per-base coverage, binned matrices and depth CNV calling. It is the depth-side companion to
 [pipeline.gnomAD_LR.md](pipeline.gnomAD_LR.md).
 
-Workflows are numbered `LR_depth_NN`. The number is the pipeline position, not part of the WDL name: it is the
-name to give the **Terra method configuration**, so the workflow list in
+Workflows are numbered `LR_depth_NN`. The number is the pipeline position, not part of the WDL name. Each
+**Terra method configuration** is named `LR_depth_NN_<WorkflowName>`, so the workflow list in
 [LR_GNOMAD-AoU_TALK_CNV-Benchmarking](https://app.terra.bio/#workspaces/LR_GNOMAD_1_CO-AoU_TALK/LR_GNOMAD-AoU_TALK_CNV-Benchmarking/workflows)
-sorts into run order. A config that pins a parameter keeps it as a suffix, e.g. `LR_depth_03_1k`.
+sorts into run order. A config that pins a parameter keeps it as a further suffix, e.g.
+`LR_depth_03_CreateSampleReadCounts_5k_chr12`. The one off-sequence number is `LR_depth_01b_ConcatenateMosDepth`,
+an optional tidy-up of LR_depth_01's output rather than a step of its own.
 
 Everything runs in the workspace above, on the `LR_sample_30x` table (292 samples) and its
 `LR_sample_30x_set` sets; `LR_sample_15x` holds the downsampled parallel cohort.
@@ -36,6 +38,7 @@ Everything runs in the workspace above, on the `LR_sample_30x` table (292 sample
 | LR_depth_15 | PlotCnvDepthProfiles | cohort | site BEDs + RD matrix | depth profile PDFs per site |
 | LR_depth_16 | GDBreakpointProfiles | cohort | GD loci + RD matrix | breakpoint figures per GD locus |
 | LR_depth_17 | CreateCohortCoverageSummary | cohort | per-base BEDs | coverage breadth at depth thresholds |
+| LR_depth_18 | PlotRegionDepthProfiles | cohort | regions + RD matrices | region depth figures with gene and SD tracks |
 
 
 ---
@@ -176,6 +179,12 @@ overview of the whole locus.
 Coverage **breadth** rather than depth: the fraction of each window covered at each of `thresholds`. Distinct
 from LR_depth_02, which summarizes depth.
 
+**LR_depth_18 - [PlotRegionDepthProfiles](../wdl/05_CNV_depth_calling/PlotRegionDepthProfiles.wdl)**
+Depth figure for a region list rather than a call set: a gene-structure track, a segmental-duplication track and
+the cohort depth profile stacked per region, one column per cohort matrix. The matrices are sliced where they
+sit on `gs://`, so nothing is localized. `PlotRegionDepthProfiles.inputs.json` next to the WDL is a runnable
+example built from the public GATK-SV 1KGP reference panel.
+
 
 ---
 
@@ -194,6 +203,7 @@ from LR_depth_02, which summarizes depth.
    would put the whole pipeline on one branch.
 4. **Method configs.** LR_depth_02 has no config in the workspace yet; it needs one on `LR_sample_30x` with
    `mean_depth` and `median_contig_depth` mapped back onto table columns.
-5. **Renaming.** The existing configs keep ad-hoc names (`CreateSampleReadCounts_5k_chr12`,
-   `BinDepthWindows`, `LongReadCNVs_depth_filter`). Renaming them to `LR_depth_NN...` is what makes the list
-   above readable in Terra.
+5. **Renaming.** Done on 2026-12-18: all 29 depth configs in the workspace were renamed in place to
+   `LR_depth_NN_<WorkflowName>`, so the Terra workflow list now sorts into run order. `Automop`, `Sawfish` and
+   `HiFiCNV` are not part of this pipeline and kept their names. Terra renames configs in place, so no config
+   was copied or deleted and the submission history is unchanged.
