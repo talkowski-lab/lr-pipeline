@@ -210,6 +210,16 @@ workflows:
       tags:
         - /.*/
   - subclass: WDL
+    name: SummarizeMosdepthCoverage
+    primaryDescriptorPath: /wdl/annotation_utils/SummarizeMosdepthCoverage.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+  - subclass: WDL
     name: ApplyGDManualReview
     primaryDescriptorPath: /wdl/annotation_utils/ApplyGDManualReview.wdl
     filters:
