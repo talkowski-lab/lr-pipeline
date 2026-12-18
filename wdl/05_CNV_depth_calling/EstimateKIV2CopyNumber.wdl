@@ -190,12 +190,16 @@ area = sum(d * (min(e, array_end) - max(s, array_start) + 1)
            for s, e, d in rows if e >= array_start and s <= array_end)
 units_area = area / (unit_bp * (local_med / 2)) if local_med else float("nan")
 
+# LPA_KIV2_copy is the reported copy number: the median-ratio estimate rounded to a whole number of units,
+# since a sample carries an integer number of them. kiv2_units and kiv2_units_area keep the raw estimates.
+lpa_kiv2_copy = int(round(units))
+
 with open("~{prefix}.kiv2_estimate.tsv", "w") as out:
-    out.write("sample\tkiv2_units\tkiv2_units_area\tkiv2_median_depth\tlocal_median_depth\tdepth_ratio\t"
-              "ref_units\tbin_bp\tn_bins_kiv2\tn_bins_local\tregion\n")
-    out.write("~{sample_id}\t%.2f\t%.2f\t%.2f\t%.2f\t%.4f\t%s\t%d\t%d\t%d\t%s:%d-%d\n"
-              % (units, units_area, kiv2_med, local_med, ratio, ref_units, bin_bp, len(kiv2), len(local),
-                 chrom, win_start, win_end))
+    out.write("sample\tLPA_KIV2_copy\tkiv2_units\tkiv2_units_area\tkiv2_median_depth\tlocal_median_depth\t"
+              "depth_ratio\tref_units\tbin_bp\tn_bins_kiv2\tn_bins_local\tregion\n")
+    out.write("~{sample_id}\t%d\t%.2f\t%.2f\t%.2f\t%.2f\t%.4f\t%s\t%d\t%d\t%d\t%s:%d-%d\n"
+              % (lpa_kiv2_copy, units, units_area, kiv2_med, local_med, ratio, ref_units, bin_bp, len(kiv2),
+                 len(local), chrom, win_start, win_end))
 
 with open("~{prefix}.kiv2_units.tsv", "w") as out:
     out.write("sample\tunit\tchrom\tstart\tend\tmedian_depth\tn_bins\tratio_to_local\n")
