@@ -1,0 +1,223 @@
+version 1.0
+
+# Cohort binned-coverage matrix restricted to a list of target regions, built straight from per-base mosdepth
+# BEDs. Each sample's per-base BED is sliced by tabix to every region plus a flank and binned at bin_size by
+# taking the median depth per bin; the per-sample columns are then pasted into one matrix:
+#   #Chr  Start  End  <sample1>  <sample2>  ...
+# Bins are anchored at multiples of bin_size and coordinates are 0-based half-open, so the matrix has the same
+# grid and the same binning rule as the whole-genome one CreateCohortDepthFiles builds, and can be used wherever
+# that matrix is used. Only the target windows are read, so the cost scales with the regions, not the genome.
+
+import "../utils/Structs.wdl"
+
+workflow CreateRegionDepthMatrix {
+    input {
+        Array[File] per_base_beds
+        Array[File] per_base_bed_idxs
+        Array[String] sample_ids
+        File regions_bed
+        String prefix
+
+        Int flank_bp = 0
+        Int bin_size = 100
+
+        String utils_docker
+
+        RuntimeAttr? runtime_attr_bin
+        RuntimeAttr? runtime_attr_paste
+    }
+
+    parameter_meta {
+        per_base_beds: "Per-sample mosdepth per-base coverage, one bgzipped BED per sample, same order as sample_ids"
+        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each per-base BED, same order"
+        sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
+        regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
+        flank_bp: "Flank added to each side of every region before binning"
+        bin_size: "Bin width, bp; windows are snapped out to bin boundaries and overlapping windows merged"
+    }
+
+    scatter (i in range(length(per_base_beds))) {
+        call BinSampleRegions {
+            input:
+                per_base_bed = per_base_beds[i],
+                per_base_bed_idx = per_base_bed_idxs[i],
+                sample_id = sample_ids[i],
+                regions_bed = regions_bed,
+                flank_bp = flank_bp,
+                bin_size = bin_size,
+                prefix = prefix + "." + sample_ids[i],
+                docker = utils_docker,
+                runtime_attr_override = runtime_attr_bin
+        }
+    }
+
+    call PasteColumns {
+        input:
+            sample_columns = BinSampleRegions.binned_depth,
+            prefix = prefix,
+            docker = utils_docker,
+            runtime_attr_override = runtime_attr_paste
+    }
+
+    output {
+        File region_depth_matrix = PasteColumns.matrix
+        File region_depth_matrix_idx = PasteColumns.matrix_idx
+    }
+}
+
+task BinSampleRegions {
+    input {
+        File per_base_bed
+        File per_base_bed_idx
+        String sample_id
+        File regions_bed
+        Int flank_bp
+        Int bin_size
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        ln -s ~{per_base_bed} per_base.bed.gz
+        ln -s ~{per_base_bed_idx} per_base.bed.gz.~{sub(basename(per_base_bed_idx), ".*\\.", "")}
+
+        python3 <<CODE
+import subprocess
+import sys
+
+bin_size = ~{bin_size}
+flank = ~{flank_bp}
+
+def weighted_median(pairs, total):
+    """Median of a stretch of total bases given as (depth, number of bases) runs; the rest count as 0."""
+    seen_bases = sum(n for _, n in pairs)
+    if seen_bases < total:
+        pairs = pairs + [(0.0, total - seen_bases)]
+    pairs.sort()
+    half = total / 2.0
+    seen = 0
+    for depth, n in pairs:
+        seen += n
+        if seen >= half:
+            return depth
+    return pairs[-1][0]
+
+# Windows: every region flanked, snapped out to bin boundaries, and merged where they overlap, so no bin is
+# emitted twice and every emitted bin is read in full.
+windows = []
+for line in open("~{regions_bed}"):
+    if line.startswith("#"):
+        continue
+    f = line.rstrip("\n").split("\t")
+    if len(f) < 3 or not f[1].strip().lstrip("-").isdigit():
+        continue
+    start = max(0, (int(f[1]) - flank) // bin_size * bin_size)
+    end = -(-(int(f[2]) + flank) // bin_size) * bin_size
+    windows.append((f[0], start, end))
+if not windows:
+    sys.exit("no regions read from ~{regions_bed}")
+windows.sort()
+merged = [list(windows[0])]
+for chrom, start, end in windows[1:]:
+    if chrom == merged[-1][0] and start <= merged[-1][2]:
+        merged[-1][2] = max(merged[-1][2], end)
+    else:
+        merged.append([chrom, start, end])
+
+with open("~{prefix}.region_depth.tsv", "w") as out:
+    out.write("#Chr\tStart\tEnd\t~{sample_id}\n")
+    for chrom, win_start, win_end in merged:
+        text = subprocess.run(["tabix", "per_base.bed.gz", "%s:%d-%d" % (chrom, win_start + 1, win_end)],
+                              check=True, capture_output=True, text=True).stdout
+        runs = {}
+        for line in text.splitlines():
+            f = line.split("\t")
+            start, end, depth = max(int(f[1]), win_start), min(int(f[2]), win_end), float(f[3])
+            pos = start
+            while pos < end:
+                b = pos // bin_size
+                stop = min((b + 1) * bin_size, end)
+                runs.setdefault(b, []).append((depth, stop - pos))
+                pos = stop
+        for b in range(win_start // bin_size, win_end // bin_size):
+            value = weighted_median(runs.get(b, []), bin_size)
+            text_value = "%d" % value if float(value).is_integer() else "%.2f" % value
+            out.write("%s\t%d\t%d\t%s\n" % (chrom, b * bin_size, b * bin_size + bin_size, text_value))
+CODE
+    >>>
+
+    output {
+        File binned_depth = "~{prefix}.region_depth.tsv"
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 4,
+        disk_gb: ceil(size(per_base_bed, "GB")) + 10,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
+    }
+}
+
+task PasteColumns {
+    input {
+        Array[File] sample_columns
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        mkdir cols
+        cut -f1-3 ~{sample_columns[0]} > cols/00000
+        i=0
+        while read -r f; do
+            i=$((i + 1))
+            cut -f4 "$f" > "$(printf 'cols/%05d' "$i")"
+        done < ~{write_lines(sample_columns)}
+
+        paste cols/* > ~{prefix}.region_depth_matrix.bed
+        bgzip ~{prefix}.region_depth_matrix.bed
+        tabix -p bed ~{prefix}.region_depth_matrix.bed.gz
+    >>>
+
+    output {
+        File matrix = "~{prefix}.region_depth_matrix.bed.gz"
+        File matrix_idx = "~{prefix}.region_depth_matrix.bed.gz.tbi"
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 4,
+        disk_gb: 3 * ceil(size(sample_columns, "GB")) + 10,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
+    }
+}

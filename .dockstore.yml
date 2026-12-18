@@ -200,6 +200,15 @@ workflows:
   # Annotation Utilities
   # --------------------
   - subclass: WDL
+    name: CreateRegionDepthMatrix
+    primaryDescriptorPath: /wdl/annotation_utils/CreateRegionDepthMatrix.wdl
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+  - subclass: WDL
     name: ApplyGDManualReview
     primaryDescriptorPath: /wdl/annotation_utils/ApplyGDManualReview.wdl
     filters:
