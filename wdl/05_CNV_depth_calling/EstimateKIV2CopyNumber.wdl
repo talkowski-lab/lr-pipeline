@@ -78,6 +78,8 @@ workflow EstimateKIV2CopyNumber {
     }
 
     output {
+        Array[Int] LPA_KIV2_copy = BinRegionAndEstimate.LPA_KIV2_copy
+        Array[Float] kiv2_units = BinRegionAndEstimate.kiv2_units
         File kiv2_copy_number = MergeEstimates.merged_estimates
         File kiv2_unit_profiles = MergeEstimates.merged_units
         File lpa_region_coverage = MergeEstimates.merged_regions
@@ -201,6 +203,12 @@ with open("~{prefix}.kiv2_estimate.tsv", "w") as out:
               % (lpa_kiv2_copy, units, units_area, kiv2_med, local_med, ratio, ref_units, bin_bp, len(kiv2),
                  len(local), chrom, win_start, win_end))
 
+with open("kiv2_copy.txt", "w") as out:
+    out.write("%d\n" % lpa_kiv2_copy)
+
+with open("kiv2_units.txt", "w") as out:
+    out.write("%.2f\n" % units)
+
 with open("~{prefix}.kiv2_units.tsv", "w") as out:
     out.write("sample\tunit\tchrom\tstart\tend\tmedian_depth\tn_bins\tratio_to_local\n")
     for i, us in enumerate(range(kiv2_start, kiv2_end, unit_bp), 1):
@@ -221,6 +229,8 @@ CODE
     >>>
 
     output {
+        Int LPA_KIV2_copy = read_int("kiv2_copy.txt")
+        Float kiv2_units = read_float("kiv2_units.txt")
         File estimate = "~{prefix}.kiv2_estimate.tsv"
         File unit_profile = "~{prefix}.kiv2_units.tsv"
         File region_coverage = "~{prefix}.lpa_region_coverage.tsv"
