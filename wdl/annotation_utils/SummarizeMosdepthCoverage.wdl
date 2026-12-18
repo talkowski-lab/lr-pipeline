@@ -18,7 +18,7 @@ workflow SummarizeMosdepthCoverage {
         Array[String] sample_ids
         String prefix
 
-        Int batch_size = 200
+        Int batch_size = 100
         Array[String] contigs = []
 
         String utils_docker
