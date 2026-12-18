@@ -1,5 +1,5 @@
 {
-  "_comment": "Runnable example: NOTCH2NL on the public GATK-SV 1000 Genomes reference panel (156 short-read samples). Every data input below is world-readable; only plot_script, font and regions_bed are staged in the workspace bucket.",
+  "_comment": "Runnable example: NOTCH2NL on the public GATK-SV 1000 Genomes reference panel (156 short-read samples). Every data input below is world-readable; only font and regions_bed are staged in the workspace bucket.",
 
   "PlotRegionDepthProfiles.rd_matrices": [
     "gs://gatk-sv-resources-public/hg38/v0/sv-resources/ref-panel/1KG/v1/merged_evidence/ref_panel_1kg_v1.RD.txt.gz"
@@ -20,8 +20,6 @@
 
   "PlotRegionDepthProfiles.segdup_bed": "gs://gatk-sv-resources-public/hg38/v0/sv-resources/resources/v1/hg38-Segmental-Dups.bed.gz",
   "PlotRegionDepthProfiles.genes": "gs://gatk-sv-resources-public/hg38/v0/sv-resources/resources/v1/gencode.v47.basic.protein_coding.canonical.gtf",
-
-  "PlotRegionDepthProfiles.plot_script": "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/plot_region_rd_profile.R",
 
   "PlotRegionDepthProfiles.docker": "us-central1-docker.pkg.dev/talkowski-sv-gnomad/kj-dockers/gd-breakpoint-profiles:2026-11-09.3"
 }

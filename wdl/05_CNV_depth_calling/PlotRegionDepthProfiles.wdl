@@ -29,7 +29,7 @@ workflow PlotRegionDepthProfiles {
         File? genes
         File? samples
         File? highlight
-        File plot_script
+        File? plot_script
         File font = "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/Arial.ttf"
 
         String docker
@@ -48,7 +48,7 @@ workflow PlotRegionDepthProfiles {
         samples: "Optional file of sample IDs, one per line: only these are drawn"
         min_depth: "Optional coverage cutoff: samples below this in median_coverages are dropped"
         highlight: "Optional file of sample IDs drawn in colour over the grey lines"
-        plot_script: "plot_region_rd_profile.R"
+        plot_script: "Overrides the copy of plot_region_rd_profile.R baked into the image at /opt/gd_scripts"
         font: "Arial TTF installed for cairo_pdf; defaults to the copy staged in the CNV workspace bucket"
         extra_args: "Extra arguments appended to the plot_script call"
     }
@@ -102,7 +102,7 @@ task PlotDepthProfiles {
         File? genes
         File? samples
         File? highlight
-        File plot_script
+        File? plot_script
         File font = "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/Arial.ttf"
         String docker
         RuntimeAttr? runtime_attr_override
@@ -174,7 +174,7 @@ PY
             gzip -c genes_in > gene_track.tsv.gz
         fi
 
-        Rscript ~{plot_script} \
+        Rscript ~{default="/opt/gd_scripts/plot_region_rd_profile.R" plot_script} \
             --matrix "$(paste -sd, matrix_files.txt)" \
             --labels "$(paste -sd, ~{write_lines(matrix_labels)})" \
             --median-cov "$(paste -sd, ~{write_lines(median_coverages)})" \

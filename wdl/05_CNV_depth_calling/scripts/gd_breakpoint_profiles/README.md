@@ -53,6 +53,15 @@ samples), `find_baf_terminal_loh.py` (BAF loss at one end of a window, breakpoin
 dosages, binned), `plot_two_regions.R` (two-column figure; `--bin-size`/`--baf-bin` 0 = automatic per window).
 Each prints its usage with `-h`.
 
+### plot_region_rd_profile.R
+Cohort read-depth profile per region straight from a cohort RD matrix (`#Chr Start End <sample> ...`), with a
+gene-structure track and a segmental-duplication track stacked above each depth panel. One column of panels per
+matrix, so a long-read and a short-read cohort sit side by side; one row per region. Depth becomes copy number
+with each sample's median coverage (`cn = depth / median x 2`) when `--median-cov` is given, and `--min-depth`
+then drops samples whose coverage is below the cutoff. This is the script `PlotRegionDepthProfiles.wdl` runs; the
+image's copy at `/opt/gd_scripts/plot_region_rd_profile.R` is the default, and the workflow's optional
+`plot_script` input overrides it.
+
 ## Built-in references (`references/`, baked into the image at /opt/gd_scripts/references)
 - `gd_loci.windows.tsv`: the default `loci_tsv` (39 loci from `gd_calls.txt`, built by gd_sd_windows.py).
 - `gd_calls.txt`: the 59 GD call IDs with carriers it was built from.
