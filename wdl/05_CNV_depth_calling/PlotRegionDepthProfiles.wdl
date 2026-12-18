@@ -29,7 +29,7 @@ workflow PlotRegionDepthProfiles {
         File? samples
         File? highlight
         File plot_script
-        File font
+        File font = "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/Arial.ttf"
 
         String docker
 
@@ -47,7 +47,7 @@ workflow PlotRegionDepthProfiles {
         samples: "Optional file of sample IDs, one per line: only these are drawn"
         highlight: "Optional file of sample IDs drawn in colour over the grey lines"
         plot_script: "plot_region_rd_profile.R"
-        font: "Arial TTF installed for cairo_pdf"
+        font: "Arial TTF installed for cairo_pdf; defaults to the copy staged in the CNV workspace bucket"
         extra_args: "Extra arguments appended to the plot_script call"
     }
 
@@ -99,7 +99,7 @@ task PlotDepthProfiles {
         File? samples
         File? highlight
         File plot_script
-        File font
+        File font = "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/Arial.ttf"
         String docker
         RuntimeAttr? runtime_attr_override
     }
