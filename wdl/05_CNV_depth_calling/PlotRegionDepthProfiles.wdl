@@ -126,9 +126,11 @@ task PlotDepthProfiles {
             http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 
-        # Plotting windows: every region widened by flank_bp, sorted and merged, so no bin is fetched twice.
+        # Plotting windows: every region widened by its own flank column, or by flank_bp when it has none,
+        # then sorted and merged so no bin is fetched twice.
         awk -F'\t' -v OFS='\t' -v f=~{flank_bp} \
-            '$2 ~ /^[0-9]+$/ {s = $2 - f; if (s < 0) s = 0; print $1, int(s), int($3 + f)}' ~{regions_bed} \
+            '$2 ~ /^[0-9]+$/ {w = ($5 ~ /^[0-9]+$/) ? $5 : f; s = $2 - w; if (s < 0) s = 0
+                print $1, int(s), int($3 + w)}' ~{regions_bed} \
             | sort -k1,1 -k2,2n \
             | awk -F'\t' -v OFS='\t' 'NR == 1 {c = $1; s = $2; e = $3; next}
                 $1 == c && $2 <= e {if ($3 > e) e = $3; next}
