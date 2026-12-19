@@ -15,7 +15,7 @@ import "../utils/Structs.wdl"
 workflow CreateRegionDepthMatrix {
     input {
         Array[File] per_base_beds
-        Array[File] per_base_bed_idxs
+        Array[File] per_base_bed_idxs = []
         Array[String] sample_ids
         File regions_bed
         String prefix
@@ -34,7 +34,7 @@ workflow CreateRegionDepthMatrix {
 
     parameter_meta {
         per_base_beds: "Per-sample mosdepth coverage, one bgzipped BED per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set"
-        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each per-base BED, same order"
+        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each BED, same order; left empty, each BED is indexed in the task"
         sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
         regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
         flank_bp: "Flank added to each side of every region before binning"
@@ -47,10 +47,13 @@ workflow CreateRegionDepthMatrix {
     Int n_batches = (n_samples + paste_batch_size - 1) / paste_batch_size
 
     scatter (i in range(n_samples)) {
+        if (length(per_base_bed_idxs) > 0) {
+            File sample_bed_idx = per_base_bed_idxs[i]
+        }
         call BinSampleRegions {
             input:
                 per_base_bed = per_base_beds[i],
-                per_base_bed_idx = per_base_bed_idxs[i],
+                per_base_bed_idx = sample_bed_idx,
                 sample_id = sample_ids[i],
                 regions_bed = regions_bed,
                 flank_bp = flank_bp,
@@ -95,7 +98,7 @@ workflow CreateRegionDepthMatrix {
 task BinSampleRegions {
     input {
         File per_base_bed
-        File per_base_bed_idx
+        File? per_base_bed_idx
         String sample_id
         File regions_bed
         Int flank_bp
@@ -110,7 +113,15 @@ task BinSampleRegions {
         set -euo pipefail
 
         ln -s ~{per_base_bed} per_base.bed.gz
-        ln -s ~{per_base_bed_idx} per_base.bed.gz.~{sub(basename(per_base_bed_idx), ".*\\.", "")}
+        idx="~{default="" per_base_bed_idx}"
+        if [ -n "$idx" ]; then
+            case "$idx" in
+                *.csi) ln -s "$idx" per_base.bed.gz.csi ;;
+                *) ln -s "$idx" per_base.bed.gz.tbi ;;
+            esac
+        else
+            tabix -p bed per_base.bed.gz
+        fi
 
         python3 <<CODE
 import subprocess
