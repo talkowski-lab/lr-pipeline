@@ -410,6 +410,17 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: CreateSampleReadCounts
+    primaryDescriptorPath: /wdl/annotation_utils/CreateSampleReadCounts.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: CreateReadCountsFile
     primaryDescriptorPath: /wdl/annotation_utils/CreateReadCountsFile.wdl
     filters:
