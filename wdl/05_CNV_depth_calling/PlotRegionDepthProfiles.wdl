@@ -23,6 +23,8 @@ workflow PlotRegionDepthProfiles {
         String title = "Read depth across the cohort"
         Float column_width = 11
         Float row_height = 7
+        Int rows_per_page = 0
+        Boolean write_cn_table = true
         String extra_args = ""
 
         File? segdup_bed
@@ -50,6 +52,8 @@ workflow PlotRegionDepthProfiles {
         highlight: "Optional file of sample IDs drawn in colour over the grey lines"
         plot_script: "Overrides the copy of plot_region_rd_profile.R baked into the image at /opt/gd_scripts"
         font: "Arial TTF installed for cairo_pdf; defaults to the copy staged in the CNV workspace bucket"
+        rows_per_page: "Region rows per PDF page; 0 puts every region on one tall page"
+        write_cn_table: "Write the per-sample copy-number TSV alongside the PDF"
         extra_args: "Extra arguments appended to the plot_script call"
     }
 
@@ -66,6 +70,8 @@ workflow PlotRegionDepthProfiles {
             title = title,
             column_width = column_width,
             row_height = row_height,
+            rows_per_page = rows_per_page,
+            write_cn_table = write_cn_table,
             extra_args = extra_args,
             segdup_bed = segdup_bed,
             genes = genes,
@@ -79,6 +85,7 @@ workflow PlotRegionDepthProfiles {
 
     output {
         File depth_profiles = PlotDepthProfiles.profiles
+        File? copy_number_table = PlotDepthProfiles.cn_table
         Array[File] region_matrices = PlotDepthProfiles.region_matrices
         File plot_log = PlotDepthProfiles.log
     }
@@ -97,6 +104,8 @@ task PlotDepthProfiles {
         String title
         Float column_width
         Float row_height
+        Int rows_per_page
+        Boolean write_cn_table
         String extra_args
         File? segdup_bed
         File? genes
@@ -184,6 +193,8 @@ PY
             ~{if defined(min_depth) then "--min-depth " + min_depth else ""} \
             --width ~{column_width} \
             --row-height ~{row_height} \
+            --rows-per-page ~{rows_per_page} \
+            ~{if write_cn_table then "--out-table " + prefix + ".copy_number.tsv.gz" else ""} \
             --title "~{title}" \
             ~{if defined(segdup_bed) then "--sd " + segdup_bed else ""} \
             ~{if defined(samples) then "--samples " + samples else ""} \
@@ -197,6 +208,7 @@ PY
 
     output {
         File profiles = "~{prefix}.region_depth_profiles.pdf"
+        File? cn_table = "~{prefix}.copy_number.tsv.gz"
         Array[File] region_matrices = glob("*.region_matrix.bed.gz")
         File log = "~{prefix}.plot.log"
     }
