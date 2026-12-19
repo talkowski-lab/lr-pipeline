@@ -69,7 +69,9 @@ attribute, so `this.<set>s.mosdepth_summary` cannot supply the `Array[Array[File
 form is what runs.
 
 **LR_depth_03 - [CreateSampleReadCounts](../wdl/annotation_utils/CreateSampleReadCounts.wdl)**
-Per-sample binned depth at one `bin_size`, sorted against `ref_dict`. Run once per bin size in use - 100 bp for
+Per-sample binned depth at one `bin_size`, sorted against `ref_dict`. Takes either one genome-wide per-base BED
+in `mosdepth_bed_genome`, binned in a single task with the contig read from each row, or the per-contig
+`mosdepth_bed_files` with their matching `contigs`, one shard each. Run once per bin size in use - 100 bp for
 the depth matrix, 1 kb and above for gCNV - with the bin size in the config name (`LR_depth_03_100`,
 `LR_depth_03_1k`, `LR_depth_03_2k`) and the output written to a matching column
 (`binned_read_counts_1k`, `binned_read_counts_2k`).
