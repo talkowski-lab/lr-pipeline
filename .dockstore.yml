@@ -419,16 +419,6 @@ workflows:
         - /.*/
 
   - subclass: WDL
-    name: CreateSampleReadCountsBatch
-    primaryDescriptorPath: /wdl/annotation_utils/CreateSampleReadCountsBatch.wdl
-    filters:
-      branches:
-        - main
-        - xz_analyses
-      tags:
-        - /.*/
-
-  - subclass: WDL
     name: DownloadAWSFile
     primaryDescriptorPath: /wdl/annotation_utils/DownloadAWSFile.wdl
     filters:
