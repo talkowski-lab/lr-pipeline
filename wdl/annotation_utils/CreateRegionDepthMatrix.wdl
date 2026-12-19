@@ -22,6 +22,7 @@ workflow CreateRegionDepthMatrix {
 
         Int flank_bp = 0
         Int bin_size = 100
+        Boolean pre_binned = false
         Int paste_batch_size = 100
 
         String utils_docker
@@ -32,12 +33,13 @@ workflow CreateRegionDepthMatrix {
     }
 
     parameter_meta {
-        per_base_beds: "Per-sample mosdepth per-base coverage, one bgzipped BED per sample, same order as sample_ids"
+        per_base_beds: "Per-sample mosdepth coverage, one bgzipped BED per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set"
         per_base_bed_idxs: "The tabix index (.csi or .tbi) of each per-base BED, same order"
         sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
         regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
         flank_bp: "Flank added to each side of every region before binning"
         bin_size: "Bin width, bp; windows are snapped out to bin boundaries and overlapping windows merged"
+        pre_binned: "The input BEDs are already binned at bin_size (mosdepth --by), so depths are taken as they are instead of re-binned"
         paste_batch_size: "Samples pasted per shard before the shards are pasted together; keep well under 1000"
     }
 
@@ -53,6 +55,7 @@ workflow CreateRegionDepthMatrix {
                 regions_bed = regions_bed,
                 flank_bp = flank_bp,
                 bin_size = bin_size,
+                pre_binned = pre_binned,
                 prefix = prefix + "." + sample_ids[i],
                 docker = utils_docker,
                 runtime_attr_override = runtime_attr_bin
@@ -97,6 +100,7 @@ task BinSampleRegions {
         File regions_bed
         Int flank_bp
         Int bin_size
+        Boolean pre_binned
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
@@ -114,6 +118,7 @@ import sys
 
 bin_size = ~{bin_size}
 flank = ~{flank_bp}
+pre_binned = ~{true="True" false="False" pre_binned}
 
 def weighted_median(pairs, total):
     """Median of a stretch of total bases given as (depth, number of bases) runs; the rest count as 0."""
@@ -157,8 +162,16 @@ with open("~{prefix}.region_depth.tsv", "w") as out:
         text = subprocess.run(["tabix", "per_base.bed.gz", "%s:%d-%d" % (chrom, win_start + 1, win_end)],
                               check=True, capture_output=True, text=True).stdout
         runs = {}
+        direct = {}
         for line in text.splitlines():
             f = line.split("\t")
+            if pre_binned:
+                start, end = int(f[1]), int(f[2])
+                if start % bin_size or end - start != bin_size:
+                    sys.exit("pre_binned input is not aligned to bin_size: %s" % line)
+                if start >= win_start and end <= win_end:
+                    direct[start // bin_size] = float(f[3])
+                continue
             start, end, depth = max(int(f[1]), win_start), min(int(f[2]), win_end), float(f[3])
             pos = start
             while pos < end:
@@ -167,7 +180,7 @@ with open("~{prefix}.region_depth.tsv", "w") as out:
                 runs.setdefault(b, []).append((depth, stop - pos))
                 pos = stop
         for b in range(win_start // bin_size, win_end // bin_size):
-            value = weighted_median(runs.get(b, []), bin_size)
+            value = direct.get(b, 0.0) if pre_binned else weighted_median(runs.get(b, []), bin_size)
             text_value = "%d" % value if float(value).is_integer() else "%.2f" % value
             out.write("%s\t%d\t%d\t%s\n" % (chrom, b * bin_size, b * bin_size + bin_size, text_value))
 CODE
