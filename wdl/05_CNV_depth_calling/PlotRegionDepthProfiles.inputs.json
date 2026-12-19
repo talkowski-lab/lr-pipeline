@@ -21,5 +21,5 @@
   "PlotRegionDepthProfiles.segdup_bed": "gs://gatk-sv-resources-public/hg38/v0/sv-resources/resources/v1/hg38-Segmental-Dups.bed.gz",
   "PlotRegionDepthProfiles.genes": "gs://gatk-sv-resources-public/hg38/v0/sv-resources/resources/v1/gencode.v47.basic.protein_coding.canonical.gtf",
 
-  "PlotRegionDepthProfiles.docker": "us-central1-docker.pkg.dev/talkowski-sv-gnomad/kj-dockers/gd-breakpoint-profiles:2026-11-09.3"
+  "PlotRegionDepthProfiles.docker": "us-central1-docker.pkg.dev/talkowski-sv-gnomad/kj-dockers/gd-breakpoint-profiles:2026-12-18.2"
 }

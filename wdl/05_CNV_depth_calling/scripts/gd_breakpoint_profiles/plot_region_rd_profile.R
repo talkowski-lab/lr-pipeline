@@ -23,7 +23,8 @@ opt <- parse_args(OptionParser(
                     help = "median-coverage file per matrix, comma-separated: two rows, sample IDs then medians"),
         make_option("--regions", help = "TSV with chrom, start, end, ID (regions without flanks) [required]"),
         make_option("--flank", type = "double", default = 0,
-                    help = "bp shown each side of the region; 0 plots everything the matrix holds [%default]"),
+                    help = paste("bp shown each side of the region; 0 plots everything the matrix holds;",
+                                 "a 'flank' column in --regions overrides it per region [%default]")),
         make_option("--sd", help = "segmental duplication BED (chrom, start, end), gzipped or not"),
         make_option("--genes", help = "gene track TSV: chrom, start, end, gene, strand, feature (exon/transcript)"),
         make_option("--samples", help = "file of sample IDs, one per line: only these are drawn"),
@@ -186,7 +187,8 @@ if (length(miss)) stop("--regions needs a header line with chrom, start, end, ID
 sub <- sprintf(paste0("grey: one sample%s   black: cohort median   red dotted: region ends%s\n",
                       "gene track: exons as boxes on the transcript line   SD track: segmental duplications"),
                if (is.null(medians)) " (raw depth)" else " (depth / sample median x 2)",
-               if (opt$flank > 0) sprintf("   %.0f kb flank shaded", opt$flank / 1e3) else "")
+               if (!is.null(rg$flank)) "   flank shaded (per region)"
+               else if (opt$flank > 0) sprintf("   %.0f kb flank shaded", opt$flank / 1e3) else "")
 panels <- list()
 stats <- list()
 heights <- NULL
@@ -215,7 +217,8 @@ flush_page <- function() {
 }
 for (i in seq_len(nrow(rg))) {
     r <- rg[i]
-    win <- c(r$start - opt$flank, r$end + opt$flank)
+    fl <- if (is.null(rg$flank)) opt$flank else r$flank
+    win <- c(r$start - fl, r$end + fl)
     wins <- list()
     for (j in seq_along(mats)) {
         d <- read_window(mats[j], r$chrom, win[1], win[2])
@@ -237,7 +240,7 @@ for (i in seq_len(nrow(rg))) {
     if (!length(wins)) next
     got <- which(!vapply(wins, is.null, logical(1)))
     xlim <- range(unlist(lapply(wins[got], function(d) c(min(d$start), max(d$end))))) / 1e6
-    if (opt$flank > 0) xlim <- win / 1e6
+    if (fl > 0) xlim <- win / 1e6
 
     g <- if (is.null(opt$genes)) NULL else
         read_track(opt$genes, r$chrom, win[1], win[2],
