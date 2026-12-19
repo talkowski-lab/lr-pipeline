@@ -37,6 +37,8 @@ opt <- parse_args(OptionParser(
                     help = "height of one region row, inches [%default]"),
         make_option("--rows-per-page", dest = "rows_per_page", type = "integer", default = 0,
                     help = "region rows per PDF page; 0 puts every region on one tall page [%default]"),
+        make_option("--out-table", dest = "out_table",
+                    help = "also write a per-sample copy-number table (TSV, gzipped if the name ends .gz)"),
         make_option(c("-o", "--out"), help = "output PDF [required]"))))
 for (k in c("matrix", "regions", "out")) if (is.null(opt[[k]])) stop("--", k, " is required (-h for help)")
 
@@ -186,6 +188,7 @@ sub <- sprintf(paste0("grey: one sample%s   black: cohort median   red dotted: r
                if (is.null(medians)) " (raw depth)" else " (depth / sample median x 2)",
                if (opt$flank > 0) sprintf("   %.0f kb flank shaded", opt$flank / 1e3) else "")
 panels <- list()
+stats <- list()
 heights <- NULL
 n_rows <- 0
 page_rows <- 0
@@ -241,6 +244,19 @@ for (i in seq_len(nrow(rg))) {
                    c("chrom", "start", "end", "gene", "strand", "feature"))
     s <- read_bed(opt$sd, r$chrom, win[1], win[2])
 
+    if (!is.null(opt$out_table)) {
+        for (k in seq_along(got)) {
+            j <- got[k]
+            b <- wins[[j]][end > r$start & start < r$end]
+            if (!nrow(b)) next
+            stats[[length(stats) + 1]] <- b[, .(chrom = r$chrom, start = r$start, end = r$end, ID = r$ID,
+                                                matrix = labs[j], n_bins = .N,
+                                                median_cn = round(median(cn, na.rm = TRUE), 3),
+                                                mean_cn = round(mean(cn, na.rm = TRUE), 3),
+                                                sd_cn = round(sd(cn, na.rm = TRUE), 3)), by = sample]
+        }
+    }
+
     for (k in seq_along(got)) panels[[length(panels) + 1]] <- gene_panel(g, xlim, k == 1)
     for (k in seq_along(got)) panels[[length(panels) + 1]] <- sd_panel(s, xlim, k == 1)
     for (k in seq_along(got)) {
@@ -264,4 +280,11 @@ if (opt$rows_per_page > 0) {
     flush_page()
 }
 invisible(dev.off())
+if (!is.null(opt$out_table)) {
+    tb <- rbindlist(stats)
+    setcolorder(tb, c("chrom", "start", "end", "ID", "matrix", "sample"))
+    setorder(tb, chrom, start, matrix, sample)
+    fwrite(tb, opt$out_table, sep = "\t")
+    cat(nrow(tb), "rows ->", opt$out_table, "\n")
+}
 cat(n_rows, "regions x", ncol, "matrices on", pages, "page(s) ->", opt$out, "\n")
