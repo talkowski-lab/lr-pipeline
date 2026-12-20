@@ -187,9 +187,11 @@ def add_row(w, start, end, depth, line):
 if indexed:
     # An index was supplied, so read only the target windows out of it.
     for w in merged:
-        text = subprocess.run(["tabix", "per_base.bed.gz", "%s:%d-%d" % (w["chrom"], w["start"] + 1, w["end"])],
-                              check=True, capture_output=True, text=True).stdout
-        for line in text.splitlines():
+        region = "%s:%d-%d" % (w["chrom"], w["start"] + 1, w["end"])
+        res = subprocess.run(["tabix", "per_base.bed.gz", region], capture_output=True, text=True)
+        if res.returncode:
+            sys.exit("tabix failed on %s: %s" % (region, res.stderr.strip()))
+        for line in res.stdout.splitlines():
             f = line.split("\t")
             add_row(w, int(f[1]), int(f[2]), float(f[3]), line)
 else:
