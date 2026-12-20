@@ -1,8 +1,9 @@
 version 1.0
 
 # Cohort binned-coverage matrix restricted to a list of target regions, built straight from per-base mosdepth
-# BEDs. Each sample's per-base BED is sliced by tabix to every region plus a flank and binned at bin_size by
-# taking the median depth per bin; the per-sample columns are then pasted into one matrix:
+# BEDs. Each sample's BED is read over every region plus a flank -- by tabix when an index is given, else in a
+# single streaming pass that keeps only the target rows -- and binned at bin_size by taking the median depth
+# per bin, unless it is already binned; the per-sample columns are then pasted into one matrix:
 #   #Chr  Start  End  <sample1>  <sample2>  ...
 # Bins are anchored at multiples of bin_size and coordinates are 0-based half-open, so the matrix has the same
 # grid and the same binning rule as the whole-genome one CreateCohortDepthFiles builds, and can be used wherever
@@ -34,7 +35,7 @@ workflow CreateRegionDepthMatrix {
 
     parameter_meta {
         per_base_beds: "Per-sample mosdepth coverage, one bgzipped BED per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set"
-        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each BED, same order; left empty, each BED is indexed in the task"
+        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each BED, same order; left empty, the BED is streamed once and only the target regions are kept, with no index built"
         sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
         regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
         flank_bp: "Flank added to each side of every region before binning"
@@ -119,17 +120,17 @@ task BinSampleRegions {
                 *.csi) ln -s "$idx" per_base.bed.gz.csi ;;
                 *) ln -s "$idx" per_base.bed.gz.tbi ;;
             esac
-        else
-            tabix -p bed per_base.bed.gz
         fi
 
         python3 <<CODE
+import gzip
 import subprocess
 import sys
 
 bin_size = ~{bin_size}
 flank = ~{flank_bp}
 pre_binned = ~{true="True" false="False" pre_binned}
+indexed = len("~{default="" per_base_bed_idx}") > 0
 
 def weighted_median(pairs, total):
     """Median of a stretch of total bases given as (depth, number of bases) runs; the rest count as 0."""
@@ -160,40 +161,72 @@ for line in open("~{regions_bed}"):
 if not windows:
     sys.exit("no regions read from ~{regions_bed}")
 windows.sort()
-merged = [list(windows[0])]
-for chrom, start, end in windows[1:]:
-    if chrom == merged[-1][0] and start <= merged[-1][2]:
-        merged[-1][2] = max(merged[-1][2], end)
+merged = []
+for chrom, start, end in windows:
+    if merged and chrom == merged[-1]["chrom"] and start <= merged[-1]["end"]:
+        merged[-1]["end"] = max(merged[-1]["end"], end)
     else:
-        merged.append([chrom, start, end])
+        merged.append({"chrom": chrom, "start": start, "end": end, "runs": {}, "direct": {}})
+
+def add_row(w, start, end, depth, line):
+    """Fold one coverage row into window w: kept as it is when already binned, else split across bins."""
+    if pre_binned:
+        if start % bin_size or end - start != bin_size:
+            sys.exit("pre_binned input is not aligned to bin_size: %s" % line)
+        if start >= w["start"] and end <= w["end"]:
+            w["direct"][start // bin_size] = depth
+        return
+    pos = max(start, w["start"])
+    stop_at = min(end, w["end"])
+    while pos < stop_at:
+        b = pos // bin_size
+        stop = min((b + 1) * bin_size, stop_at)
+        w["runs"].setdefault(b, []).append((depth, stop - pos))
+        pos = stop
+
+if indexed:
+    # An index was supplied, so read only the target windows out of it.
+    for w in merged:
+        text = subprocess.run(["tabix", "per_base.bed.gz", "%s:%d-%d" % (w["chrom"], w["start"] + 1, w["end"])],
+                              check=True, capture_output=True, text=True).stdout
+        for line in text.splitlines():
+            f = line.split("\t")
+            add_row(w, int(f[1]), int(f[2]), float(f[3]), line)
+else:
+    # No index: stream the BED once and keep only the rows that fall in a target window, instead of paying for
+    # a genome-wide tabix index. Rows are position sorted within a contig, so one pointer per contig suffices.
+    by_chrom = {}
+    for i, w in enumerate(merged):
+        by_chrom.setdefault(w["chrom"], []).append(i)
+    ptr = dict((chrom, 0) for chrom in by_chrom)
+    with gzip.open("per_base.bed.gz", "rt") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            f = line.rstrip("\n").split("\t")
+            idxs = by_chrom.get(f[0])
+            if idxs is None:
+                continue
+            start, end = int(f[1]), int(f[2])
+            p = ptr[f[0]]
+            while p < len(idxs) and merged[idxs[p]]["end"] <= start:
+                p += 1
+            ptr[f[0]] = p
+            if p >= len(idxs) or merged[idxs[p]]["start"] >= end:
+                continue
+            depth = float(f[3])
+            j = p
+            while j < len(idxs) and merged[idxs[j]]["start"] < end:
+                add_row(merged[idxs[j]], start, end, depth, line)
+                j += 1
 
 with open("~{prefix}.region_depth.tsv", "w") as out:
     out.write("#Chr\tStart\tEnd\t~{sample_id}\n")
-    for chrom, win_start, win_end in merged:
-        text = subprocess.run(["tabix", "per_base.bed.gz", "%s:%d-%d" % (chrom, win_start + 1, win_end)],
-                              check=True, capture_output=True, text=True).stdout
-        runs = {}
-        direct = {}
-        for line in text.splitlines():
-            f = line.split("\t")
-            if pre_binned:
-                start, end = int(f[1]), int(f[2])
-                if start % bin_size or end - start != bin_size:
-                    sys.exit("pre_binned input is not aligned to bin_size: %s" % line)
-                if start >= win_start and end <= win_end:
-                    direct[start // bin_size] = float(f[3])
-                continue
-            start, end, depth = max(int(f[1]), win_start), min(int(f[2]), win_end), float(f[3])
-            pos = start
-            while pos < end:
-                b = pos // bin_size
-                stop = min((b + 1) * bin_size, end)
-                runs.setdefault(b, []).append((depth, stop - pos))
-                pos = stop
-        for b in range(win_start // bin_size, win_end // bin_size):
-            value = direct.get(b, 0.0) if pre_binned else weighted_median(runs.get(b, []), bin_size)
+    for w in merged:
+        for b in range(w["start"] // bin_size, w["end"] // bin_size):
+            value = w["direct"].get(b, 0.0) if pre_binned else weighted_median(w["runs"].get(b, []), bin_size)
             text_value = "%d" % value if float(value).is_integer() else "%.2f" % value
-            out.write("%s\t%d\t%d\t%s\n" % (chrom, b * bin_size, b * bin_size + bin_size, text_value))
+            out.write("%s\t%d\t%d\t%s\n" % (w["chrom"], b * bin_size, b * bin_size + bin_size, text_value))
 CODE
     >>>
 
