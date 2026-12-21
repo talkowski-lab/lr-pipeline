@@ -35,6 +35,7 @@ workflow PlotRegionDepthProfiles {
         File? samples
         File? highlight
         File? plot_script
+        File? concat_script
         File font = "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/Arial.ttf"
 
         String docker
@@ -59,6 +60,7 @@ workflow PlotRegionDepthProfiles {
         plot_script: "Overrides the copy of plot_region_rd_profile.R baked into the image at /opt/gd_scripts"
         font: "Arial TTF installed for cairo_pdf; defaults to the copy staged in the CNV workspace bucket"
         write_cn_table: "Write the per-sample copy-number TSV alongside each PDF, and the concatenated table"
+        concat_script: "Overrides the copy of concat_region_pdfs.py baked into the image at /opt/gd_scripts"
         extra_args: "Extra arguments appended to the plot_script call"
     }
 
@@ -98,19 +100,20 @@ workflow PlotRegionDepthProfiles {
         }
     }
 
-    if (write_cn_table) {
-        call ConcatTables {
-            input:
-                tables = select_all(PlotDepthProfiles.cn_table),
-                prefix = prefix,
-                docker = docker,
-                runtime_attr_override = runtime_attr_concat
-        }
+    call ConcatRegionOutputs {
+        input:
+            profiles = PlotDepthProfiles.profiles,
+            tables = select_all(PlotDepthProfiles.cn_table),
+            concat_script = concat_script,
+            prefix = prefix,
+            docker = docker,
+            runtime_attr_override = runtime_attr_concat
     }
 
     output {
-        Array[File] depth_profiles = PlotDepthProfiles.profiles
-        File? copy_number_table = ConcatTables.merged_table
+        File depth_profiles = ConcatRegionOutputs.merged_profiles
+        File? copy_number_table = ConcatRegionOutputs.merged_table
+        Array[File] region_profiles = PlotDepthProfiles.profiles
         Array[File] region_matrices = flatten(PlotDepthProfiles.region_matrices)
         Array[File] plot_logs = PlotDepthProfiles.log
     }
@@ -350,9 +353,11 @@ PY
     }
 }
 
-task ConcatTables {
+task ConcatRegionOutputs {
     input {
+        Array[File] profiles
         Array[File] tables
+        File? concat_script
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
@@ -361,25 +366,32 @@ task ConcatTables {
     command <<<
         set -euo pipefail
 
-        first=true
-        while read -r t; do
-            if $first; then
-                gzip -cd "$t"
-                first=false
-            else
-                gzip -cd "$t" | tail -n +2
-            fi
-        done < ~{write_lines(tables)} | gzip -c > ~{prefix}.copy_number.tsv.gz
+        python3 ~{default="/opt/gd_scripts/concat_region_pdfs.py" concat_script} \
+            --input ~{write_lines(profiles)} \
+            --output ~{prefix}.region_depth_profiles.pdf
+
+        if [ -s ~{write_lines(tables)} ]; then
+            first=true
+            while read -r t; do
+                if $first; then
+                    gzip -cd "$t"
+                    first=false
+                else
+                    gzip -cd "$t" | tail -n +2
+                fi
+            done < ~{write_lines(tables)} | gzip -c > ~{prefix}.copy_number.tsv.gz
+        fi
     >>>
 
     output {
-        File merged_table = "~{prefix}.copy_number.tsv.gz"
+        File merged_profiles = "~{prefix}.region_depth_profiles.pdf"
+        File? merged_table = "~{prefix}.copy_number.tsv.gz"
     }
 
     RuntimeAttr default_attr = object {
         cpu_cores: 1,
-        mem_gb: 2,
-        disk_gb: 3 * ceil(size(tables, "GB")) + 10,
+        mem_gb: 4,
+        disk_gb: 3 * ceil(size(profiles, "GB") + size(tables, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
