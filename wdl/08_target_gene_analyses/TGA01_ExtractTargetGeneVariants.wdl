@@ -896,6 +896,8 @@ def joined(rec, key):
     if key not in rec.info:
         return "."
     v = rec.info[key]
+    if v is True:
+        return "1"
     return ",".join(map(str, v)) if isinstance(v, tuple) else str(v)
 
 
@@ -938,8 +940,7 @@ query = subprocess.Popen(["bcftools", "query", "-f", "%CHROM\t%POS\t[%GT\t]\n", 
 header = ["#chrom", "start", "end", "id", "ref", "alt", "het_samples", "hom_samples", "n_het", "n_hom",
           "AC", "AN", "AF", "gene_window", "gene_body", "vep_genes", "vep_max_impact", "vep_consequences",
           "vep_protein_coding_genes", "vep_lof_genes", "vep_missense_genes", "vep_synonymous_genes"]
-if predicted:
-    header.append("svannotate")
+header += predicted
 n_rows = 0
 with open(out_path, "w") as out:
     out.write("\t".join(header) + "\n")
@@ -949,7 +950,7 @@ with open(out_path, "w") as out:
             sys.exit(f"bcftools query and pysam out of step at {rec.chrom}:{rec.pos}")
         gts = [re.split(r"[/|]", g) for g in f[2:2 + len(samples)]]
         alts = rec.alts or (".",)
-        sv = ";".join(f"{k}={joined(rec, k)}" for k in predicted if k in rec.info) or "."
+        sv = [joined(rec, k) for k in predicted]
         for a, alt in enumerate(alts, start=1):
             al = str(a)
             het, hom = [], []
@@ -966,8 +967,7 @@ with open(out_path, "w") as out:
                    per_allele(rec, "AC", a), per_allele(rec, "AN", a), per_allele(rec, "AF", a),
                    joined(rec, "GENE_WINDOW"), joined(rec, "GENE_BODY")]
             row += vep_columns(rec, a, len(alts))
-            if predicted:
-                row.append(sv)
+            row += sv
             out.write("\t".join(map(str, row)) + "\n")
             n_rows += 1
 if query.wait() != 0:

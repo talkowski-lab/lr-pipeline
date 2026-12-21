@@ -33,8 +33,8 @@ Steps:
    (per allele), `gene_window`, `gene_body`, then from VEP CSQ (entries matched to the allele by ALLELE_NUM):
    `vep_genes` (SYMBOL), `vep_max_impact`, `vep_consequences`, and the genes with a protein_coding transcript hit
    (`vep_protein_coding_genes`), pLoF consequence (`vep_lof_genes`: transcript_ablation, splice_acceptor / donor,
-   stop_gained, frameshift, start_lost), `vep_missense_genes`, `vep_synonymous_genes`; plus `svannotate`
-   (`PREDICTED_*=genes`) when the VCF has SVAnnotate fields. `.` = none.
+   stop_gained, frameshift, start_lost), `vep_missense_genes`, `vep_synonymous_genes`; then one column per GATK-SV
+   SVAnnotate `PREDICTED_*` field in the VCF header (sorted by name; genes comma-separated, Flags as `1`). `.` = none.
 
 Inputs: `vcfs` / `vcf_idxs`, `gene_list` (one gene per line, or a TSV with a `gene` column), `prefix`, `gtf`
 (any GENCODE / Ensembl GTF with `gene` rows; use a full annotation so non-coding genes and pseudogenes are found),
