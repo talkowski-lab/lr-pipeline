@@ -37,6 +37,7 @@ workflow TGA01_ExtractTargetGeneVariants {
         RuntimeAttr? runtime_attr_restore_sv_alleles
         RuntimeAttr? runtime_attr_transfer_svannotate
         RuntimeAttr? runtime_attr_concat
+        RuntimeAttr? runtime_attr_vcf_to_bed
     }
 
     call PrepareGeneWindows {
@@ -173,9 +174,21 @@ workflow TGA01_ExtractTargetGeneVariants {
             runtime_attr_override = runtime_attr_concat
     }
 
+    call VcfToCarrierBed {
+        input:
+            vcf = ConcatAnnotatedVcfs.concat_vcf,
+            vcf_idx = ConcatAnnotatedVcfs.concat_vcf_idx,
+            vep_info_field = vep_info_field,
+            prefix = "~{prefix}.target_gene_variants",
+            docker = utils_docker,
+            runtime_attr_override = runtime_attr_vcf_to_bed
+    }
+
     output {
         File target_gene_vcf = ConcatAnnotatedVcfs.concat_vcf
         File target_gene_vcf_idx = ConcatAnnotatedVcfs.concat_vcf_idx
+        File target_gene_bed = VcfToCarrierBed.bed
+        File target_gene_bed_idx = VcfToCarrierBed.bed_idx
         File annotation_status_tsv = ConcatAnnotatedVcfs.status_tsv
         File gene_windows_tsv = PrepareGeneWindows.gene_windows_tsv
         File regions_bed = PrepareGeneWindows.regions_bed
@@ -816,6 +829,166 @@ task ConcatAnnotatedVcfs {
         cpu_cores: 1,
         mem_gb: 4,
         disk_gb: 3 * ceil(size(vcfs, "GB")) + 10,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
+    }
+}
+
+task VcfToCarrierBed {
+    input {
+        File vcf
+        File vcf_idx
+        String vep_info_field
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        cat > vcf_to_carrier_bed.py <<'PYEOF'
+import re
+import subprocess
+import sys
+
+import pysam
+
+vcf_path, vep_field, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+impact_rank = {"HIGH": 3, "MODERATE": 2, "LOW": 1, "MODIFIER": 0}
+lof_terms = {"transcript_ablation", "splice_acceptor_variant", "splice_donor_variant", "stop_gained",
+             "frameshift_variant", "start_lost"}
+
+vcf = pysam.VariantFile(vcf_path)
+info = vcf.header.info
+samples = list(vcf.header.samples)
+csq_fields = []
+if vep_field in info:
+    m = re.search(r"Format: (\S+)", info[vep_field].description)
+    csq_fields = m.group(1).split("|") if m else []
+csq_idx = {k: i for i, k in enumerate(csq_fields)}
+predicted = sorted(k for k in info.keys() if k.startswith("PREDICTED_"))
+
+
+def per_allele(rec, key, a):
+    if key not in info or key not in rec.info:
+        return "."
+    v = rec.info[key]
+    if isinstance(v, tuple):
+        v = v[a - 1] if info[key].number == "A" and len(v) >= a else ",".join(map(str, v))
+    if isinstance(v, float):
+        return f"{v:.6g}"
+    return "." if v is None else str(v)
+
+
+def joined(rec, key):
+    if key not in rec.info:
+        return "."
+    v = rec.info[key]
+    return ",".join(map(str, v)) if isinstance(v, tuple) else str(v)
+
+
+def vep_columns(rec, a, n_alts):
+    empty = [".", ".", ".", ".", ".", ".", "."]
+    if not csq_fields or vep_field not in rec.info:
+        return empty
+    genes, cons, max_rank = [], [], -1
+    coding, lof, missense, synonymous = [], [], [], []
+    for entry in rec.info[vep_field]:
+        p = entry.split("|")
+        if "ALLELE_NUM" in csq_idx and p[csq_idx["ALLELE_NUM"]]:
+            if p[csq_idx["ALLELE_NUM"]] != str(a):
+                continue
+        elif n_alts > 1:
+            continue
+        gene = p[csq_idx["SYMBOL"]] if "SYMBOL" in csq_idx and p[csq_idx["SYMBOL"]] else ""
+        if not gene and "Gene" in csq_idx:
+            gene = p[csq_idx["Gene"]]
+        terms = p[csq_idx["Consequence"]].split("&") if "Consequence" in csq_idx else []
+        impact = p[csq_idx["IMPACT"]] if "IMPACT" in csq_idx else ""
+        max_rank = max(max_rank, impact_rank.get(impact, -1))
+        if gene and gene not in genes:
+            genes.append(gene)
+        cons += [t for t in terms if t and t not in cons]
+        if gene and "BIOTYPE" in csq_idx and p[csq_idx["BIOTYPE"]] == "protein_coding":
+            for lst, hit in ((coding, True), (lof, lof_terms & set(terms)),
+                             (missense, "missense_variant" in terms), (synonymous, "synonymous_variant" in terms)):
+                if hit and gene not in lst:
+                    lst.append(gene)
+    if max_rank < 0 and not genes and not cons:
+        return empty
+    impacts = [k for k, r in impact_rank.items() if r == max_rank]
+    cols = (genes, impacts, cons, coding, lof, missense, synonymous)
+    return [",".join(x) if x else "." for x in cols]
+
+
+query = subprocess.Popen(["bcftools", "query", "-f", "%CHROM\t%POS\t[%GT\t]\n", vcf_path],
+                         stdout=subprocess.PIPE, text=True, bufsize=1 << 20)
+header = ["#chrom", "start", "end", "id", "ref", "alt", "het_samples", "hom_samples", "n_het", "n_hom",
+          "AC", "AN", "AF", "gene_window", "gene_body", "vep_genes", "vep_max_impact", "vep_consequences",
+          "vep_protein_coding_genes", "vep_lof_genes", "vep_missense_genes", "vep_synonymous_genes"]
+if predicted:
+    header.append("svannotate")
+n_rows = 0
+with open(out_path, "w") as out:
+    out.write("\t".join(header) + "\n")
+    for rec, line in zip(vcf, query.stdout):
+        f = line.rstrip("\n").split("\t")
+        if f[0] != rec.chrom or int(f[1]) != rec.pos:
+            sys.exit(f"bcftools query and pysam out of step at {rec.chrom}:{rec.pos}")
+        gts = [re.split(r"[/|]", g) for g in f[2:2 + len(samples)]]
+        alts = rec.alts or (".",)
+        sv = ";".join(f"{k}={joined(rec, k)}" for k in predicted if k in rec.info) or "."
+        for a, alt in enumerate(alts, start=1):
+            al = str(a)
+            het, hom = [], []
+            for s, g in zip(samples, gts):
+                n = g.count(al)
+                if n == 0:
+                    continue
+                if n == len(g):
+                    hom.append(s)
+                else:
+                    het.append(s)
+            row = [rec.chrom, rec.start, rec.stop, rec.id or ".", rec.ref, alt,
+                   ",".join(het) or ".", ",".join(hom) or ".", len(het), len(hom),
+                   per_allele(rec, "AC", a), per_allele(rec, "AN", a), per_allele(rec, "AF", a),
+                   joined(rec, "GENE_WINDOW"), joined(rec, "GENE_BODY")]
+            row += vep_columns(rec, a, len(alts))
+            if predicted:
+                row.append(sv)
+            out.write("\t".join(map(str, row)) + "\n")
+            n_rows += 1
+if query.wait() != 0:
+    sys.exit("bcftools query failed")
+print(f"{n_rows} allele rows, {len(samples)} samples, VEP fields: {len(csq_fields)}", file=sys.stderr)
+PYEOF
+
+        python3 vcf_to_carrier_bed.py ~{vcf} ~{vep_info_field} ~{prefix}.bed
+        bgzip -f ~{prefix}.bed
+        tabix -f -p bed ~{prefix}.bed.gz
+    >>>
+
+    output {
+        File bed = "~{prefix}.bed.gz"
+        File bed_idx = "~{prefix}.bed.gz.tbi"
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 4,
+        disk_gb: 10 * ceil(size(vcf, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
