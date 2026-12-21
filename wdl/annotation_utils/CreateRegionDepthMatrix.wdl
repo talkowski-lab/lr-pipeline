@@ -33,7 +33,7 @@ workflow CreateRegionDepthMatrix {
     }
 
     parameter_meta {
-        per_base_beds: "Per-sample mosdepth coverage, one BED per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set. A BED that is not bgzipped is compressed in the task"
+        per_base_beds: "Per-sample coverage, one file per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set. A 0-based BED, or a GATK read-counts TSV whose @ headers are dropped and whose 1-based starts are shifted; plain or gzipped, and compressed and indexed in the task unless an index is given"
         per_base_bed_idxs: "The tabix index (.csi or .tbi) of each bgzipped BED, same order; left empty, or for a BED compressed in the task, each BED is indexed in the task"
         sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
         regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
@@ -112,22 +112,23 @@ task BinSampleRegions {
     command <<<
         set -euo pipefail
 
+        idx="~{default="" per_base_bed_idx}"
         case "~{per_base_bed}" in
-            *.gz)
-                ln -s ~{per_base_bed} per_base.bed.gz
-                idx="~{default="" per_base_bed_idx}"
-                ;;
-            *)
-                bgzip -c ~{per_base_bed} > per_base.bed.gz
-                idx=""
-                ;;
+            *.gz) reader="gzip -dc" ;;
+            *) reader="cat"; idx="" ;;
         esac
+
         if [ -n "$idx" ]; then
+            ln -s ~{per_base_bed} per_base.bed.gz
             case "$idx" in
                 *.csi) ln -s "$idx" per_base.bed.gz.csi ;;
                 *) ln -s "$idx" per_base.bed.gz.tbi ;;
             esac
         else
+            $reader ~{per_base_bed} \
+                | awk -F'\t' -v OFS='\t' '/^@/ {next} $1 == "CONTIG" {gatk = 1; next}
+                    {print $1, gatk ? $2 - 1 : $2, $3, $4}' \
+                | bgzip -c > per_base.bed.gz
             tabix -p bed per_base.bed.gz
         fi
 
