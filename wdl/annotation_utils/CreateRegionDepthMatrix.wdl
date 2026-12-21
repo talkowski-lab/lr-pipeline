@@ -33,8 +33,8 @@ workflow CreateRegionDepthMatrix {
     }
 
     parameter_meta {
-        per_base_beds: "Per-sample mosdepth coverage, one bgzipped BED per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set"
-        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each BED, same order; left empty, each BED is indexed in the task"
+        per_base_beds: "Per-sample mosdepth coverage, one BED per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set. A BED that is not bgzipped is compressed in the task"
+        per_base_bed_idxs: "The tabix index (.csi or .tbi) of each bgzipped BED, same order; left empty, or for a BED compressed in the task, each BED is indexed in the task"
         sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
         regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
         flank_bp: "Flank added to each side of every region before binning"
@@ -112,8 +112,16 @@ task BinSampleRegions {
     command <<<
         set -euo pipefail
 
-        ln -s ~{per_base_bed} per_base.bed.gz
-        idx="~{default="" per_base_bed_idx}"
+        case "~{per_base_bed}" in
+            *.gz)
+                ln -s ~{per_base_bed} per_base.bed.gz
+                idx="~{default="" per_base_bed_idx}"
+                ;;
+            *)
+                bgzip -c ~{per_base_bed} > per_base.bed.gz
+                idx=""
+                ;;
+        esac
         if [ -n "$idx" ]; then
             case "$idx" in
                 *.csi) ln -s "$idx" per_base.bed.gz.csi ;;
@@ -210,7 +218,7 @@ CODE
     RuntimeAttr default_attr = object {
         cpu_cores: 1,
         mem_gb: 4,
-        disk_gb: ceil(size(per_base_bed, "GB")) + 10,
+        disk_gb: 2 * ceil(size(per_base_bed, "GB")) + 10,
         boot_disk_gb: 10,
         preemptible_tries: 2,
         max_retries: 0
