@@ -9,19 +9,17 @@ version 1.0
 # that matrix is used. Only the target windows are read, so the cost scales with the regions, not the genome.
 # Pasting is done in two stages, paste_batch_size samples per shard and then once across the shards, so a cohort
 # of any size stays within the open-file limit and the per-sample column extraction runs in parallel.
-# Given a contig list, regions_bed is split by contig and the whole pipeline runs once per contig, writing one
-# matrix per contig instead of one for all regions.
+# Given more than one regions BED, the whole pipeline runs once per BED, writing one matrix per BED, named after
+# it, so a per-contig BED list gives a matrix per contig.
 
 import "../utils/Structs.wdl"
-import "../utils/Helpers.wdl"
 
 workflow CreateRegionDepthMatrix {
     input {
         Array[File] per_base_beds
         Array[File] per_base_bed_idxs = []
         Array[String] sample_ids
-        File regions_bed
-        Array[String] contigs = []
+        Array[File] regions_beds
         String prefix
 
         Int flank_bp = 0
@@ -31,7 +29,6 @@ workflow CreateRegionDepthMatrix {
 
         String utils_docker
 
-        RuntimeAttr? runtime_attr_subset
         RuntimeAttr? runtime_attr_bin
         RuntimeAttr? runtime_attr_paste_batch
         RuntimeAttr? runtime_attr_paste
@@ -41,8 +38,7 @@ workflow CreateRegionDepthMatrix {
         per_base_beds: "Per-sample coverage, one file per sample, same order as sample_ids: per-base, or already binned at bin_size when pre_binned is set. A 0-based BED, or a GATK read-counts TSV whose @ headers are dropped and whose 1-based starts are shifted; plain or gzipped, and compressed and indexed in the task unless an index is given"
         per_base_bed_idxs: "The tabix index (.csi or .tbi) of each bgzipped BED, same order; left empty, or for a BED compressed in the task, each BED is indexed in the task"
         sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
-        regions_bed: "Target regions: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored"
-        contigs: "Contigs to build separately: regions_bed is split by contig and one matrix is written per contig, named <prefix>.<contig>. Left empty, one matrix is built from all of regions_bed"
+        regions_beds: "Target regions, one BED per matrix: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored. One matrix is built per BED, named <prefix>.<bed name>"
         flank_bp: "Flank added to each side of every region before binning"
         bin_size: "Bin width, bp; windows are snapped out to bin boundaries and overlapping windows merged"
         pre_binned: "The input BEDs are already binned at bin_size (mosdepth --by), so depths are taken as they are instead of re-binned"
@@ -51,22 +47,9 @@ workflow CreateRegionDepthMatrix {
 
     Int n_samples = length(per_base_beds)
     Int n_batches = (n_samples + paste_batch_size - 1) / paste_batch_size
-    Array[String] contig_list = if length(contigs) > 0 then contigs else [""]
 
-    scatter (contig in contig_list) {
-        String contig_prefix = if contig == "" then prefix else prefix + "." + contig
-
-        if (contig != "") {
-            call Helpers.SubsetTsvToContig {
-                input:
-                    tsv = regions_bed,
-                    contig = contig,
-                    prefix = contig_prefix + ".regions",
-                    docker = utils_docker,
-                    runtime_attr_override = runtime_attr_subset
-            }
-        }
-        File contig_regions_bed = select_first([SubsetTsvToContig.subset_tsv, regions_bed])
+    scatter (regions_bed in regions_beds) {
+        String bed_prefix = prefix + "." + sub(basename(regions_bed), "\\.(bed|tsv)$", "")
 
         scatter (i in range(n_samples)) {
             if (length(per_base_bed_idxs) > 0) {
@@ -77,11 +60,11 @@ workflow CreateRegionDepthMatrix {
                     per_base_bed = per_base_beds[i],
                     per_base_bed_idx = sample_bed_idx,
                     sample_id = sample_ids[i],
-                    regions_bed = contig_regions_bed,
+                    regions_bed = regions_bed,
                     flank_bp = flank_bp,
                     bin_size = bin_size,
                     pre_binned = pre_binned,
-                    prefix = contig_prefix + "." + sample_ids[i],
+                    prefix = bed_prefix + "." + sample_ids[i],
                     docker = utils_docker,
                     runtime_attr_override = runtime_attr_bin
             }
@@ -96,7 +79,7 @@ workflow CreateRegionDepthMatrix {
             call PasteBatch {
                 input:
                     sample_columns = select_all(batch_member),
-                    prefix = contig_prefix + ".batch_" + b,
+                    prefix = bed_prefix + ".batch_" + b,
                     docker = utils_docker,
                     runtime_attr_override = runtime_attr_paste_batch
             }
@@ -106,7 +89,7 @@ workflow CreateRegionDepthMatrix {
             input:
                 coordinates = BinSampleRegions.binned_depth[0],
                 depth_columns = PasteBatch.depth_columns,
-                prefix = contig_prefix,
+                prefix = bed_prefix,
                 docker = utils_docker,
                 runtime_attr_override = runtime_attr_paste
         }
