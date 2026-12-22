@@ -66,48 +66,61 @@ workflow CreateRegionDepthMatrix {
     }
     Array[File] target_beds = flatten([select_first([MakeContigRegions.contig_beds, []]), regions_beds])
 
-    scatter (regions_bed in target_beds) {
-        String bed_prefix = prefix + "." + sub(basename(regions_bed), "\\.(bed|tsv)$", "")
+    Int n_beds = length(target_beds)
 
+    scatter (bed_i in range(n_beds)) {
+        String bed_prefix = prefix + "." + sub(basename(target_beds[bed_i]), "\\.(bed|tsv)$", "")
+    }
+
+    scatter (j in range(n_beds * n_samples)) {
+        Int bin_bed = j / n_samples
+        Int bin_sample = j - bin_bed * n_samples
+        if (length(per_base_bed_idxs) > 0) {
+            File sample_bed_idx = per_base_bed_idxs[bin_sample]
+        }
+        call BinSampleRegions {
+            input:
+                per_base_bed = per_base_beds[bin_sample],
+                per_base_bed_idx = sample_bed_idx,
+                sample_id = sample_ids[bin_sample],
+                regions_bed = target_beds[bin_bed],
+                flank_bp = flank_bp,
+                bin_size = bin_size,
+                pre_binned = pre_binned,
+                prefix = bed_prefix[bin_bed] + "." + sample_ids[bin_sample],
+                docker = utils_docker,
+                runtime_attr_override = runtime_attr_bin
+        }
+    }
+
+    scatter (k in range(n_beds * n_batches)) {
+        Int batch_bed = k / n_batches
+        Int batch_index = k - batch_bed * n_batches
         scatter (i in range(n_samples)) {
-            if (length(per_base_bed_idxs) > 0) {
-                File sample_bed_idx = per_base_bed_idxs[i]
-            }
-            call BinSampleRegions {
-                input:
-                    per_base_bed = per_base_beds[i],
-                    per_base_bed_idx = sample_bed_idx,
-                    sample_id = sample_ids[i],
-                    regions_bed = regions_bed,
-                    flank_bp = flank_bp,
-                    bin_size = bin_size,
-                    pre_binned = pre_binned,
-                    prefix = bed_prefix + "." + sample_ids[i],
-                    docker = utils_docker,
-                    runtime_attr_override = runtime_attr_bin
+            if (i / paste_batch_size == batch_index) {
+                File batch_member = BinSampleRegions.binned_depth[batch_bed * n_samples + i]
             }
         }
+        call PasteBatch {
+            input:
+                sample_columns = select_all(batch_member),
+                prefix = bed_prefix[batch_bed] + ".batch_" + batch_index,
+                docker = utils_docker,
+                runtime_attr_override = runtime_attr_paste_batch
+        }
+    }
 
-        scatter (b in range(n_batches)) {
-            scatter (i in range(n_samples)) {
-                if (i / paste_batch_size == b) {
-                    File batch_member = BinSampleRegions.binned_depth[i]
-                }
-            }
-            call PasteBatch {
-                input:
-                    sample_columns = select_all(batch_member),
-                    prefix = bed_prefix + ".batch_" + b,
-                    docker = utils_docker,
-                    runtime_attr_override = runtime_attr_paste_batch
+    scatter (b in range(n_beds)) {
+        scatter (k in range(n_beds * n_batches)) {
+            if (k / n_batches == b) {
+                File bed_column = PasteBatch.depth_columns[k]
             }
         }
-
         call PasteColumns {
             input:
-                coordinates = BinSampleRegions.binned_depth[0],
-                depth_columns = PasteBatch.depth_columns,
-                prefix = bed_prefix,
+                coordinates = BinSampleRegions.binned_depth[b * n_samples],
+                depth_columns = select_all(bed_column),
+                prefix = bed_prefix[b],
                 docker = utils_docker,
                 runtime_attr_override = runtime_attr_paste
         }
