@@ -2,7 +2,7 @@
 
 Tandem-repeat variant (TRV) analyses of the gnomAD long-read cohort callsets (hprc_hgsvc, AoU_I). A TRV is a record whose
 variant ID contains `-TRV-`; its TRID gives the repeat span and motifs. Outputs and findings are described in
-`final_vcfs/STR_catalog/SESSION_SUMMARY.md` (local analysis folder).
+`02_STR/STR_catalog_archive_20261116/` (earlier analyses; deleted on 2026-12-15). The current STR study is in `02_STR/STR_database/analyses/STR_catalog/` (see `02_STR/STR_database/README.md`).
 
 ## Workflows (Terra)
 

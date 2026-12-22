@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 DIR = "/Users/xzhao/Downloads/github/lr-annotation/lrGS_coverage_blacklist_analyses"
-PARENT = "/Users/xzhao/Downloads/analyses/gnomAD_LR_vcf/final_vcfs/low_cov_benchmark"
+PARENT = "/Users/xzhao/Downloads/analyses/gnomAD_LR/01_dataset_overview/low_cov_benchmark"
 
 TRACKS = {
     "telomere": (f"{PARENT}/hg38.telomere.bed.gz", True),
