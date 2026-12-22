@@ -97,8 +97,9 @@ workflow CreateRegionDepthMatrix {
         Int batch_bed = k / n_batches
         Int batch_index = k - batch_bed * n_batches
         scatter (i in range(n_samples)) {
+            Int member_index = batch_bed * n_samples + i
             if (i / paste_batch_size == batch_index) {
-                File batch_member = BinSampleRegions.binned_depth[batch_bed * n_samples + i]
+                File batch_member = BinSampleRegions.binned_depth[member_index]
             }
         }
         call PasteBatch {
@@ -111,6 +112,7 @@ workflow CreateRegionDepthMatrix {
     }
 
     scatter (b in range(n_beds)) {
+        Int coordinates_index = b * n_samples
         scatter (k in range(n_beds * n_batches)) {
             if (k / n_batches == b) {
                 File bed_column = PasteBatch.depth_columns[k]
@@ -118,7 +120,7 @@ workflow CreateRegionDepthMatrix {
         }
         call PasteColumns {
             input:
-                coordinates = BinSampleRegions.binned_depth[b * n_samples],
+                coordinates = BinSampleRegions.binned_depth[coordinates_index],
                 depth_columns = select_all(bed_column),
                 prefix = bed_prefix[b],
                 docker = utils_docker,
