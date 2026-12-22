@@ -9,6 +9,8 @@ version 1.0
 # TRGTMergeBatches (one job per contig): trgt merge of the batch VCFs of that contig (merging already-merged multi-sample VCFs
 # gives the same records as merging all samples at once), restores the commas and writes <prefix>.<contig>.trgt_merged.vcf.gz.
 # A sample with no record on a contig is still listed in the merged header with missing genotypes.
+# vcf_idxs is optional: when it is not given, each batch indexes its sample VCFs with tabix first (TRGTMergeBatch.TabixVcfs),
+# e.g. when some of the existing indexes are stale or do not match their VCFs.
 # Outputs: Array[File] of per-contig merged VCFs and indexes, in the order of contigs.
 
 import "../utils/Structs.wdl"
@@ -17,7 +19,7 @@ import "TRGTMergeBatch.wdl"
 workflow TRGTMerge {
     input {
         Array[File] vcfs
-        Array[File] vcf_idxs
+        Array[File]? vcf_idxs
         Array[String] contigs
         String prefix
 
@@ -29,13 +31,14 @@ workflow TRGTMerge {
         String trgt_docker
 
         RuntimeAttr? runtime_attr_split_batches
+        RuntimeAttr? runtime_attr_tabix_vcfs
         RuntimeAttr? runtime_attr_merge_batch_contig
         RuntimeAttr? runtime_attr_merge
     }
 
     parameter_meta {
         vcfs: "Per-sample TRGT VCFs (bgzipped), phased or unphased"
-        vcf_idxs: "Indexes of vcfs, same order"
+        vcf_idxs: "Indexes of vcfs, same order (optional; when omitted every VCF is indexed with tabix)"
         contigs: "Contigs to merge; one output VCF per contig"
         prefix: "Prefix for output files"
         batch_size: "Samples merged per batch in the first level (default 1000)"
@@ -43,6 +46,8 @@ workflow TRGTMerge {
         ref_fai: "Index of ref_fa"
         trgt_docker: "Image with trgt, bcftools, bgzip and tabix"
     }
+
+    Boolean has_vcf_idxs = defined(vcf_idxs)
 
     call SplitIntoBatches {
         input:
@@ -55,15 +60,20 @@ workflow TRGTMerge {
     }
 
     scatter (i in range(length(SplitIntoBatches.vcf_batches))) {
+        if (has_vcf_idxs) {
+            Array[File] batch_vcf_idxs = SplitIntoBatches.vcf_idx_batches[i]
+        }
+
         call TRGTMergeBatch.TRGTMergeBatch {
             input:
                 vcfs = SplitIntoBatches.vcf_batches[i],
-                vcf_idxs = SplitIntoBatches.vcf_idx_batches[i],
+                vcf_idxs = batch_vcf_idxs,
                 contigs = contigs,
                 prefix = "~{prefix}.batch~{i}",
                 ref_fa = ref_fa,
                 ref_fai = ref_fai,
                 trgt_docker = trgt_docker,
+                runtime_attr_tabix_vcfs = runtime_attr_tabix_vcfs,
                 runtime_attr_merge_batch_contig = runtime_attr_merge_batch_contig
         }
     }
@@ -94,17 +104,20 @@ workflow TRGTMerge {
 task SplitIntoBatches {
     input {
         Array[String] vcfs
-        Array[String] vcf_idxs
+        Array[String]? vcf_idxs
         Int batch_size
         String prefix
         String docker
         RuntimeAttr? runtime_attr_override
     }
 
+    # without indexes the second column repeats the VCFs and its batches are not used
+    Array[String] idx_column = select_first([vcf_idxs, vcfs])
+
     command <<<
         set -euo pipefail
 
-        paste ~{write_lines(vcfs)} ~{write_lines(vcf_idxs)} \
+        paste ~{write_lines(vcfs)} ~{write_lines(idx_column)} \
             | awk -F '\t' -v n=~{batch_size} \
                 -v vout=~{prefix}.vcf_batches.tsv -v iout=~{prefix}.vcf_idx_batches.tsv '
                 {
