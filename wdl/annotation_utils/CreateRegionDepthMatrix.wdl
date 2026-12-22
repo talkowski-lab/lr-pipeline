@@ -9,8 +9,8 @@ version 1.0
 # that matrix is used. Only the target windows are read, so the cost scales with the regions, not the genome.
 # Pasting is done in two stages, paste_batch_size samples per shard and then once across the shards, so a cohort
 # of any size stays within the open-file limit and the per-sample column extraction runs in parallel.
-# Given more than one regions BED, the whole pipeline runs once per BED, writing one matrix per BED, named after
-# it, so a per-contig BED list gives a matrix per contig.
+# The target set is given either as contigs, each taken whole from ref_fai, or as a list of regions BEDs, or as
+# both; the whole pipeline runs once per contig and once per BED, writing one matrix for each, named after it.
 
 import "../utils/Structs.wdl"
 
@@ -19,7 +19,8 @@ workflow CreateRegionDepthMatrix {
         Array[File] per_base_beds
         Array[File] per_base_bed_idxs = []
         Array[String] sample_ids
-        Array[File] regions_beds
+        Array[File] regions_beds = []
+        Array[String] contigs = []
         String prefix
 
         Int flank_bp = 0
@@ -27,8 +28,11 @@ workflow CreateRegionDepthMatrix {
         Boolean pre_binned = false
         Int paste_batch_size = 100
 
+        File? ref_fai
+
         String utils_docker
 
+        RuntimeAttr? runtime_attr_make_regions
         RuntimeAttr? runtime_attr_bin
         RuntimeAttr? runtime_attr_paste_batch
         RuntimeAttr? runtime_attr_paste
@@ -39,16 +43,30 @@ workflow CreateRegionDepthMatrix {
         per_base_bed_idxs: "The tabix index (.csi or .tbi) of each bgzipped BED, same order; left empty, or for a BED compressed in the task, each BED is indexed in the task"
         sample_ids: "Sample IDs, in the order of per_base_beds; they become the matrix columns"
         regions_beds: "Target regions, one BED per matrix: chrom, start, end, 0-based half-open. Further columns and '#' lines are ignored. One matrix is built per BED, named <prefix>.<bed name>"
+        contigs: "Contigs to take whole, from ref_fai: one matrix is built per contig, named <prefix>.<contig>. Combines with regions_beds; set one or both"
         flank_bp: "Flank added to each side of every region before binning"
         bin_size: "Bin width, bp; windows are snapped out to bin boundaries and overlapping windows merged"
         pre_binned: "The input BEDs are already binned at bin_size (mosdepth --by), so depths are taken as they are instead of re-binned"
         paste_batch_size: "Samples pasted per shard before the shards are pasted together; keep well under 1000"
+        ref_fai: "Reference index the contig lengths are read from; required when contigs is set"
     }
 
     Int n_samples = length(per_base_beds)
     Int n_batches = (n_samples + paste_batch_size - 1) / paste_batch_size
 
-    scatter (regions_bed in regions_beds) {
+    if (length(contigs) > 0) {
+        call MakeContigRegions {
+            input:
+                ref_fai = select_first([ref_fai]),
+                contigs = contigs,
+                prefix = prefix,
+                docker = utils_docker,
+                runtime_attr_override = runtime_attr_make_regions
+        }
+    }
+    Array[File] target_beds = flatten([select_first([MakeContigRegions.contig_beds, []]), regions_beds])
+
+    scatter (regions_bed in target_beds) {
         String bed_prefix = prefix + "." + sub(basename(regions_bed), "\\.(bed|tsv)$", "")
 
         scatter (i in range(n_samples)) {
@@ -98,6 +116,48 @@ workflow CreateRegionDepthMatrix {
     output {
         Array[File] region_depth_matrices = PasteColumns.matrix
         Array[File] region_depth_matrix_idxs = PasteColumns.matrix_idx
+    }
+}
+
+task MakeContigRegions {
+    input {
+        File ref_fai
+        Array[String] contigs
+        String prefix
+        String docker
+        RuntimeAttr? runtime_attr_override
+    }
+
+    command <<<
+        set -euo pipefail
+
+        mkdir -p ~{prefix}_regions
+        awk -v OFS='\t' -v dir="~{prefix}_regions" \
+            'NR == FNR {keep[$1]; next} $1 in keep {print $1, 0, $2 > (dir "/" $1 ".bed")}' \
+            ~{write_lines(contigs)} ~{ref_fai}
+    >>>
+
+    output {
+        Array[File] contig_beds = glob("~{prefix}_regions/*.bed")
+    }
+
+    RuntimeAttr default_attr = object {
+        cpu_cores: 1,
+        mem_gb: 1,
+        disk_gb: 10,
+        boot_disk_gb: 10,
+        preemptible_tries: 2,
+        max_retries: 0
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
+        cpu: select_first([runtime_attr.cpu_cores, default_attr.cpu_cores])
+        memory: select_first([runtime_attr.mem_gb, default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " + select_first([runtime_attr.disk_gb, default_attr.disk_gb]) + " HDD"
+        bootDiskSizeGb: select_first([runtime_attr.boot_disk_gb, default_attr.boot_disk_gb])
+        docker: docker
+        preemptible: select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries: select_first([runtime_attr.max_retries, default_attr.max_retries])
     }
 }
 
