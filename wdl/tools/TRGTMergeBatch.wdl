@@ -80,7 +80,8 @@ task TRGTMergeBatchContig {
             ln -s "${idx}" "sample_${i}.vcf.gz.tbi"
             bcftools view -r ~{contig} "sample_${i}.vcf.gz" \
                 | sed -E '/^#/!{:a;s/([\t;]TRID=[^;\t]*),/\1|/;ta}' \
-                | bgzip -c > "input_${i}.vcf.gz"
+                | bgzip -c > "input_${i}.vcf.gz" \
+                || { echo "ERROR: could not read ~{contig} from sample ${i}: ${vcf} (index ${idx})" >&2; exit 1; }
             tabix -p vcf "input_${i}.vcf.gz"
             echo "input_${i}.vcf.gz" >> vcf_list.txt
         done < vcf_idx_pairs.tsv
