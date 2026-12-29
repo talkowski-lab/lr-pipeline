@@ -91,11 +91,15 @@ task SplitRegions {
         set -euo pipefail
 
         python3 <<CODE
+import gzip
 import re
 
 # One file per region, carrying that region's first six columns. The index prefix keeps the shards in the
 # order of the input file so the concatenated table matches it, and the name is made safe for a file name.
-rows = [l.rstrip("\n") for l in open("~{regions_bed}") if l.strip() and not l.startswith("#")]
+path = "~{regions_bed}"
+opener = gzip.open if open(path, "rb").read(2) == b"\x1f\x8b" else open
+with opener(path, "rt") as handle:
+    rows = [l.rstrip("\n") for l in handle if l.strip() and not l.startswith("#")]
 if not rows:
     raise SystemExit("no records read from ~{regions_bed}")
 for i, line in enumerate(rows, start=1):
@@ -157,6 +161,7 @@ task RegionFlankDepth {
         # The region's bins are fetched once over the window, then split into the region itself and the two
         # flanks by bin midpoint, so a bin straddling a breakpoint lands on one side only.
         python3 <<CODE 2>&1 | tee ~{prefix}.depth.log
+import gzip
 import sys
 import time
 import numpy as np
@@ -189,7 +194,9 @@ if "~{default="" samples}":
 print("%d bins fetched; %d samples reported" % (len(rows), len(all_samples)))
 
 medians = {}
-with open("~{median_coverages}") as handle:
+cov_path = "~{median_coverages}"
+cov_opener = gzip.open if open(cov_path, "rb").read(2) == b"\x1f\x8b" else open
+with cov_opener(cov_path, "rt") as handle:
     lines = [l.rstrip("\n").split("\t") for l in handle if l.strip()]
 for name, value in zip(lines[0], lines[1]):
     name = name.lstrip("#").strip()
