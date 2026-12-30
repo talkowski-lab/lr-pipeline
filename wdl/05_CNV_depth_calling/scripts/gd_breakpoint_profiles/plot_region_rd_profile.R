@@ -31,6 +31,10 @@ opt <- parse_args(OptionParser(
         make_option("--min-depth", dest = "min_depth", type = "double",
                     help = "drop samples whose coverage in --median-cov is below this [keep all]"),
         make_option("--highlight", help = "file of sample IDs drawn in colour on top of the grey lines"),
+        make_option("--highlight-classes", dest = "highlight_classes",
+                    help = paste("TSV with a header holding sample and class, and optionally ID to apply the",
+                                 "classes per region: DEL samples are drawn red and DUP samples blue over the",
+                                 "grey lines")),
         make_option("--cn-max", dest = "cn_max", type = "double", default = 6, help = "y axis max [%default]"),
         make_option("--title", default = "Read depth across the cohort", help = "page title"),
         make_option("--width", type = "double", default = 11, help = "width of one column, inches [%default]"),
@@ -53,6 +57,16 @@ if (!is.null(meds) && length(meds) != length(mats)) stop("--median-cov must have
 read_ids <- function(path) if (is.null(path)) NULL else fread(path, header = FALSE)$V1
 keep <- read_ids(opt$samples)
 hi <- read_ids(opt$highlight)
+
+# Per-region case sets drawn in a fixed colour per class, unlike --highlight, which gives each sample its own.
+hc <- NULL
+if (!is.null(opt$highlight_classes)) {
+    hc <- fread(opt$highlight_classes)
+    miss <- setdiff(c("sample", "class"), names(hc))
+    if (length(miss)) stop("--highlight-classes needs a header with sample and class; missing: ",
+                           paste(miss, collapse = ", "))
+}
+class_colours <- c(DEL = "#D62728", DUP = "#1F77B4")
 
 # Median coverage per sample: two rows, sample IDs then medians.
 read_medians <- function(path) {
@@ -169,6 +183,17 @@ depth_panel <- function(p, r, lab, xlim, show_y_title) {
                            linewidth = 0.8) +
             scale_colour_brewer(palette = "Set1", name = NULL)
     }
+    cases <- NULL
+    if (!is.null(hc)) {
+        cases <- if ("ID" %in% names(hc)) hc[ID == r$ID] else hc
+        cases <- cases[sample %in% p$sample]
+        if (nrow(cases) > 0) {
+            d <- merge(p, cases[, .(sample, class)], by = "sample")
+            g <- g + geom_line(data = d, aes(x, pmin(cn, opt$cn_max), group = sample, colour = class),
+                               linewidth = 0.8) +
+                scale_colour_manual(values = class_colours, name = NULL, drop = TRUE)
+        }
+    }
     g + geom_line(data = md, aes(x, pmin(cn, opt$cn_max)), colour = "black", linewidth = 1) +
         geom_vline(xintercept = c(r$start, r$end) / 1e6, linetype = "dotted", colour = "#B2182B",
                    linewidth = 0.8) +
@@ -177,7 +202,8 @@ depth_panel <- function(p, r, lab, xlim, show_y_title) {
         labs(x = sprintf("%s (Mb)", r$chrom),
              y = if (show_y_title) (if (is.null(medians)) "depth" else "copy number") else NULL,
              title = sprintf("%s  -  %s  (n = %d)", r$ID, lab, uniqueN(p$sample))) +
-        th_depth + theme(legend.position = if (!is.null(hi)) "bottom" else "none")
+        th_depth + theme(legend.position =
+            if (!is.null(hi) || (!is.null(cases) && nrow(cases) > 0)) "bottom" else "none")
 }
 
 rg <- fread(opt$regions)
