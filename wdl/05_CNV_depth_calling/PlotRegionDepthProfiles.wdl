@@ -34,6 +34,7 @@ workflow PlotRegionDepthProfiles {
         File? genes
         File? samples
         File? highlight
+        File? highlight_classes
         File? plot_script
         File? concat_script
         File font = "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/Arial.ttf"
@@ -57,6 +58,7 @@ workflow PlotRegionDepthProfiles {
         samples: "Optional file of sample IDs, one per line: only these are drawn"
         min_depth: "Optional coverage cutoff: samples below this in median_coverages are dropped"
         highlight: "Optional file of sample IDs drawn in colour over the grey lines"
+        highlight_classes: "Optional TSV with a header holding sample and class, and optionally ID to apply the classes per region: DEL samples are drawn red and DUP samples blue"
         plot_script: "Overrides the copy of plot_region_rd_profile.R baked into the image at /opt/gd_scripts"
         font: "Arial TTF installed for cairo_pdf; defaults to the copy staged in the CNV workspace bucket"
         write_cn_table: "Write the per-sample copy-number TSV alongside each PDF, and the concatenated table"
@@ -93,6 +95,7 @@ workflow PlotRegionDepthProfiles {
                 genes = genes,
                 samples = samples,
                 highlight = highlight,
+                highlight_classes = highlight_classes,
                 plot_script = plot_script,
                 font = font,
                 docker = docker,
@@ -194,6 +197,7 @@ task PlotDepthProfiles {
         File? genes
         File? samples
         File? highlight
+        File? highlight_classes
         File? plot_script
         File font = "gs://fc-56cbbaa7-87bd-454f-aedf-4e923a9f3e0d/XZ/depth_profiles/inputs/Arial.ttf"
         String docker
@@ -319,6 +323,7 @@ PY
             ~{if defined(segdup_bed) then "--sd " + segdup_bed else ""} \
             ~{if defined(samples) then "--samples " + samples else ""} \
             ~{if defined(highlight) then "--highlight " + highlight else ""} \
+            ~{if defined(highlight_classes) then "--highlight-classes " + highlight_classes else ""} \
             $([ -s gene_track.tsv.gz ] && echo "--genes gene_track.tsv.gz") \
             ~{extra_args} \
             -o ~{prefix}.region_depth_profiles.pdf 2>&1 | tee -a ~{prefix}.plot.log

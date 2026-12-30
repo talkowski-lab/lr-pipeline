@@ -1094,6 +1094,17 @@ workflows:
         - /.*/
 
   - subclass: WDL
+    name: PlotRegionDepthCases
+    primaryDescriptorPath: /wdl/05_CNV_depth_calling/PlotRegionDepthCases.wdl
+    publish: true
+    filters:
+      branches:
+        - main
+        - xz_analyses
+      tags:
+        - /.*/
+
+  - subclass: WDL
     name: RegionFlankDepthMatrix
     primaryDescriptorPath: /wdl/05_CNV_depth_calling/RegionFlankDepthMatrix.wdl
     publish: true
